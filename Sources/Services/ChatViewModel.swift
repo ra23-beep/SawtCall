@@ -129,6 +129,7 @@ final class ChatViewModel: ObservableObject {
 
     private func insert(_ msgs: [V2TIMMessage], atEnd: Bool) {
         var fresh: [ChatMessage] = []
+        var toDecode: [(String, V2TIMMessage)] = []
         for msg in msgs {
             guard let id = msg.msgID, raws[id] == nil else { continue }
             raws[id] = msg
@@ -146,10 +147,17 @@ final class ChatViewModel: ObservableObject {
                 if apply(body, from: item, live: atEnd) { fresh.append(item) }
             } else {
                 fresh.append(item)
-                service.decode(msg) { [weak self] body in self?.decoded(id, body, live: atEnd) }
+                toDecode.append((id, msg))
             }
         }
         if atEnd { messages.append(contentsOf: fresh) } else { messages.insert(contentsOf: fresh, at: 0) }
+        // Decode only after the rows exist: decryption can finish instantly (key already known),
+        // and a result arriving before its row was added used to leave it stuck on "decrypting".
+        for (id, msg) in toDecode {
+            service.decode(msg) { [weak self] body in
+                DispatchQueue.main.async { self?.decoded(id, body, live: atEnd) }
+            }
+        }
         purgeExpired()
     }
 
