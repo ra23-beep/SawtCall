@@ -1,0 +1,65 @@
+name: Build IPA
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      # Optional: bake your Tencent keys into the app so friends only need to pick a user ID.
+      # Add them in: repo Settings → Secrets and variables → Actions.
+      - name: Inject Tencent config
+        env:
+          TRTC_SDKAPPID: ${{ secrets.TRTC_SDKAPPID }}
+          TRTC_SECRETKEY: ${{ secrets.TRTC_SECRETKEY }}
+        run: |
+          if [ -n "$TRTC_SDKAPPID" ] && [ -n "$TRTC_SECRETKEY" ]; then
+            cat > Sources/BuildConfig.swift <<EOF
+          enum BuildConfig {
+              static let sdkAppID: Int = $TRTC_SDKAPPID
+              static let secretKey: String = "$TRTC_SECRETKEY"
+          }
+          EOF
+            echo "Keys injected."
+          else
+            echo "No secrets set — keys will be entered inside the app."
+          fi
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen generate
+
+      - name: Install pods
+        run: pod install --repo-update
+
+      - name: Build (unsigned)
+        run: |
+          xcodebuild -quiet \
+            -workspace SawtCall.xcworkspace \
+            -scheme SawtCall \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/SawtCall.app Payload/
+          zip -qry SawtCall.ipa Payload
+          ls -lh SawtCall.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SawtCall-ipa
+          path: SawtCall.ipa

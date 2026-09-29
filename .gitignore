@@ -1,0 +1,9 @@
+Pods/
+Podfile.lock
+*.xcodeproj
+*.xcworkspace
+build/
+Payload/
+*.ipa
+Sources/Info.plist
+.DS_Store
