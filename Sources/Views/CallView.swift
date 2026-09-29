@@ -69,13 +69,11 @@ struct CallView: View {
                     .padding(.top, 8)
                 }
 
-                if call.state == .active {
-                    if let sharer = screen.remoteSharer {
-                        SharedScreenCard(userID: sharer, name: name)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                    ScreenShareControl()
+                if call.state == .active, let sharer = screen.remoteSharer {
+                    SharedScreenCard(userID: sharer, name: name)
+                        .transition(.scale.combined(with: .opacity))
                 }
+                ScreenShareControl()
 
                 Spacer()
                 controls
@@ -85,6 +83,7 @@ struct CallView: View {
             .padding(.horizontal)
         }
         .onAppear { pulse = true }
+        .modifier(ScreenSharePresenter(screen: screen, isActive: call.state == .active))
     }
 
     private var encryptionPill: some View {
@@ -115,7 +114,15 @@ struct CallView: View {
                 RoundButton(icon: "phone.fill", fill: Theme.green, label: "رد") { call.accept() }
             }
         case .outgoing, .connecting, .active:
-            HStack(spacing: 34) {
+            HStack(spacing: 14) {
+                RoundButton(
+                    icon: screen.isSharing ? "rectangle.on.rectangle.slash" : "rectangle.on.rectangle",
+                    fill: screen.isSharing ? .white : .white.opacity(0.15),
+                    iconColor: screen.isSharing ? .red : .white,
+                    label: screen.isSharing ? "إيقاف" : "الشاشة"
+                ) { screen.tapShare(callActive: call.state == .active) }
+                .opacity(screen.remoteSharer != nil ? 0.4 : 1)
+                .disabled(screen.remoteSharer != nil)
                 RoundButton(
                     icon: call.isMuted ? "mic.slash.fill" : "mic.fill",
                     fill: call.isMuted ? .white : .white.opacity(0.15),
@@ -149,7 +156,7 @@ private struct RoundButton: View {
                 Image(systemName: icon)
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundColor(iconColor)
-                    .frame(width: 74, height: 74)
+                    .frame(width: 68, height: 68)
                     .background(Circle().fill(fill))
             }
             Text(label).font(.caption)

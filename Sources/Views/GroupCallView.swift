@@ -36,13 +36,11 @@ struct GroupCallView: View {
                     .font(.title3.monospacedDigit())
                     .foregroundColor(.white.opacity(0.8))
 
-                if call.state == .active || call.state == .outgoing {
-                    if let sharer = screen.remoteSharer {
-                        SharedScreenCard(userID: sharer, name: model.displayName(for: sharer))
-                            .padding(.horizontal)
-                    }
-                    ScreenShareControl()
+                if let sharer = screen.remoteSharer, call.state == .active || call.state == .outgoing {
+                    SharedScreenCard(userID: sharer, name: model.displayName(for: sharer))
+                        .padding(.horizontal)
                 }
+                ScreenShareControl()
 
                 if !people.isEmpty {
                     ScrollView {
@@ -76,6 +74,7 @@ struct GroupCallView: View {
             }
             .foregroundColor(.white)
         }
+        .modifier(ScreenSharePresenter(screen: screen, isActive: call.state == .active))
     }
 
     private func participant(_ id: String) -> some View {
@@ -115,7 +114,15 @@ struct GroupCallView: View {
                 CircleButton(icon: "phone.fill", fill: Theme.green, label: "انضم") { call.accept() }
             }
         case .outgoing, .connecting, .active:
-            HStack(spacing: 34) {
+            HStack(spacing: 14) {
+                CircleButton(
+                    icon: screen.isSharing ? "rectangle.on.rectangle.slash" : "rectangle.on.rectangle",
+                    fill: screen.isSharing ? .white : .white.opacity(0.15),
+                    iconColor: screen.isSharing ? .red : .white,
+                    label: screen.isSharing ? "إيقاف" : "الشاشة"
+                ) { screen.tapShare(callActive: call.state == .active) }
+                .opacity(screen.remoteSharer != nil ? 0.4 : 1)
+                .disabled(screen.remoteSharer != nil)
                 CircleButton(
                     icon: call.isMuted ? "mic.slash.fill" : "mic.fill",
                     fill: call.isMuted ? .white : .white.opacity(0.15),
@@ -149,7 +156,7 @@ struct CircleButton: View {
                 Image(systemName: icon)
                     .font(.system(size: 26, weight: .semibold))
                     .foregroundColor(iconColor)
-                    .frame(width: 74, height: 74)
+                    .frame(width: 68, height: 68)
                     .background(Circle().fill(fill))
             }
             Text(label).font(.caption)

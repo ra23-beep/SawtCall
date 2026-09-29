@@ -23,6 +23,7 @@ struct ChatContent: Codable {
     var x: Double?           // disappearing: seconds until the message vanishes
     var e: String?           // reaction emoji ("" removes)
     var tg: String?          // reaction target message ID
+    var th: String?          // video thumbnail (tiny JPEG, base64)
 }
 
 /// Per-message extras that ride along with the content.
@@ -45,6 +46,7 @@ enum ChatBody: Equatable {
     case text(String)
     case image(fileKey: String, aspect: Double)
     case voice(fileKey: String, duration: Double)
+    case video(fileKey: String, aspect: Double, duration: Double, thumbnail: String?)
     case locked(String)
     case reaction(target: String, emoji: String)
     case typing
@@ -55,6 +57,8 @@ enum ChatBody: Equatable {
         switch content.t {
         case "image": self = .image(fileKey: content.fk ?? "", aspect: (content.w ?? 1) / max(content.h ?? 1, 1))
         case "voice": self = .voice(fileKey: content.fk ?? "", duration: content.d ?? 0)
+        case "video": self = .video(fileKey: content.fk ?? "", aspect: (content.w ?? 16) / max(content.h ?? 9, 1),
+                                    duration: content.d ?? 0, thumbnail: content.th)
         case "react": self = .reaction(target: content.tg ?? "", emoji: content.e ?? "")
         case "typing": self = .typing
         case "timer": self = .timer(content.d ?? 0)
@@ -258,6 +262,7 @@ final class ChatService: NSObject, ObservableObject {
         case .pending: return "…"
         case .text(let text): return text
         case .image: return "📷 صورة"
+        case .video: return "🎬 فيديو"
         case .voice(_, let duration): return "🎤 رسالة صوتية (\(TimeInterval(duration).callDuration))"
         case .locked(let reason): return reason
         case .reaction(_, let emoji): return emoji.isEmpty ? "شال تفاعله" : "تفاعل \(emoji)"

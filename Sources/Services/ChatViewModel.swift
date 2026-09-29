@@ -35,6 +35,8 @@ final class ChatViewModel: ObservableObject {
     @Published var notice: String?
     /// Shown while we wait for a friend's encryption key before sending.
     @Published private(set) var waitingForKeys = false
+    /// Shown while a video is being compressed + encrypted.
+    @Published private(set) var preparingVideo = false
 
     let target: ChatTarget
     private let service: ChatService
@@ -302,6 +304,28 @@ final class ChatViewModel: ObservableObject {
         send(content, attachment: sealed.blob)
     }
 
+    func sendVideo(_ url: URL) {
+        preparingVideo = true
+        VideoPrep.prepare(url) { [weak self] video, error in
+            guard let self else { return }
+            guard let video else {
+                self.preparingVideo = false
+                self.notice = error ?? "تعذّر تجهيز الفيديو"
+                return
+            }
+            DispatchQueue.global(qos: .userInitiated).async {
+                let sealed = try? MessageCrypto.sealFile(video.data)
+                DispatchQueue.main.async {
+                    self.preparingVideo = false
+                    guard let sealed else { self.notice = "تعذّر تشفير الفيديو"; return }
+                    let content = ChatContent(t: "video", fk: sealed.key, w: video.width, h: video.height,
+                                              d: video.duration, th: video.thumbnail)
+                    self.send(content, attachment: sealed.blob)
+                }
+            }
+        }
+    }
+
     func sendVoice(_ audio: Data, duration: TimeInterval) {
         guard let sealed = try? MessageCrypto.sealFile(audio) else { notice = "تعذّر تجهيز الرسالة الصوتية"; return }
         let content = ChatContent(t: "voice", fk: sealed.key, d: duration)
@@ -364,7 +388,7 @@ final class ChatViewModel: ObservableObject {
                 self.notice = "تعذّر تشفير الرسالة"
                 return
             }
-            if visible, !missing.isEmpty, prepared.t == "text" || prepared.t == "image" || prepared.t == "voice" {
+            if visible, !missing.isEmpty, ["text", "image", "voice", "video"].contains(prepared.t) {
                 self.notice = "\(missing.count) من أعضاء القروب ما يقدرون يقرون الرسالة لأنهم على نسخة قديمة."
             }
             guard visible, let id = msg.msgID else { return }

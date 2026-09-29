@@ -45,6 +45,18 @@ struct ChatView: View {
                 keyChangedBanner
             }
             messagesList
+            if vm.preparingVideo {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("🎬 نضغط الفيديو ونشفّره…")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity)
+                .background(.ultraThinMaterial)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if vm.waitingForKeys {
                 HStack(spacing: 8) {
                     ProgressView()
@@ -81,6 +93,16 @@ struct ChatView: View {
                     }
                 } label: { Image(systemName: "phone.fill") }
                 Menu {
+                    Button {
+                        model.screen.requestAfterConnect()
+                        if target.isGroup {
+                            if let group = model.groups.first(where: { $0.id == target.id }) { model.startGroupCall(group) }
+                        } else {
+                            model.call.startCall(to: target.id)
+                        }
+                    } label: {
+                        Label("مشاركة الشاشة", systemImage: "rectangle.on.rectangle")
+                    }
                     Section("الرسائل المؤقتة") {
                         ForEach(ChatViewModel.timerOptions, id: \.1) { option in
                             Button {
@@ -104,7 +126,12 @@ struct ChatView: View {
             if !text.isEmpty { vm.userIsTyping() }
         }
         .sheet(isPresented: $showPicker) {
-            ImagePicker { image in vm.sendImage(image) }
+            MediaPicker { picked in
+                switch picked {
+                case .image(let image): vm.sendImage(image)
+                case .video(let url): vm.sendVideo(url)
+                }
+            }
         }
         .fullScreenCover(isPresented: $showCamera) {
             CameraPicker { image in vm.sendImage(image) }.ignoresSafeArea()
@@ -136,6 +163,7 @@ struct ChatView: View {
             }
         }
         .animation(.easeInOut, value: vm.waitingForKeys)
+        .animation(.easeInOut, value: vm.preparingVideo)
     }
 
     private var keyChangedBanner: some View {
@@ -261,7 +289,7 @@ struct ChatView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
                 Menu {
-                    Button { showPicker = true } label: { Label("الصور", systemImage: "photo.on.rectangle") }
+                    Button { showPicker = true } label: { Label("صور وفيديو", systemImage: "photo.on.rectangle") }
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
                         Button { showCamera = true } label: { Label("الكاميرا", systemImage: "camera") }
                     }
@@ -505,6 +533,11 @@ private struct MessageRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 quoteView
                 VoiceBubble(id: message.id, raw: raw, fileKey: key, duration: duration, isSelf: message.isSelf)
+            }
+        case .video(let key, let aspect, let duration, let thumbnail):
+            VStack(alignment: .leading, spacing: 4) {
+                quoteView
+                VideoBubble(id: message.id, raw: raw, fileKey: key, aspect: aspect, duration: duration, thumbnail: thumbnail)
             }
         case .reaction, .typing, .timer, .keyExchange:
             EmptyView()

@@ -71,6 +71,10 @@ final class ScreenShareManager: NSObject, ObservableObject {
     @Published private(set) var isStarting = false
     @Published private(set) var remoteSharer: String?
     @Published private(set) var quality: ScreenQuality = .hd
+    /// Shows the quality sheet in the call screen.
+    @Published var showPicker = false
+    /// Share was requested before the other side answered; open the picker once connected.
+    @Published private(set) var pendingAfterConnect = false
 
     private let trtc = TRTCCloud.sharedInstance()
 
@@ -91,6 +95,21 @@ final class ScreenShareManager: NSObject, ObservableObject {
         }
     }
 
+    /// The round "الشاشة" button in the call screen.
+    func tapShare(callActive: Bool) {
+        if isSharing || isStarting { stop(); return }
+        if callActive { showPicker = true } else { pendingAfterConnect.toggle() }
+    }
+
+    /// From the chat menu: start the call, then offer screen sharing when it connects.
+    func requestAfterConnect() { pendingAfterConnect = true }
+
+    func callBecameActive() {
+        guard pendingAfterConnect else { return }
+        pendingAfterConnect = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.showPicker = true }
+    }
+
     func stop() {
         trtc.stopScreenCapture()
         isSharing = false
@@ -103,6 +122,8 @@ final class ScreenShareManager: NSObject, ObservableObject {
         isSharing = false
         isStarting = false
         remoteSharer = nil
+        pendingAfterConnect = false
+        showPicker = false
     }
 }
 
@@ -267,37 +288,56 @@ struct SharedScreenCard: View {
     }
 }
 
-/// Button + status pill used in both call screens.
+/// Status pill shown in both call screens.
 struct ScreenShareControl: View {
     @EnvironmentObject var screen: ScreenShareManager
-    @State private var picking = false
 
     var body: some View {
         Group {
             if screen.isSharing {
                 Button { screen.stop() } label: {
-                    Label("أنت تشارك شاشتك · \(screen.quality.title) — إيقاف", systemImage: "stop.circle.fill")
+                    Label("أنت تشارك شاشتك · \(screen.quality.title) — اضغط للإيقاف", systemImage: "record.circle")
                         .font(.footnote.weight(.semibold))
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(Capsule().fill(Color.red.opacity(0.85)))
                 }
-            } else {
-                Button { picking = true } label: {
-                    Label(screen.isStarting ? "جاري التجهيز…" : "مشاركة الشاشة", systemImage: "rectangle.on.rectangle")
-                        .font(.footnote.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Capsule().fill(Color.white.opacity(0.15)))
-                }
-                .disabled(screen.remoteSharer != nil)
+            } else if screen.isStarting {
+                Label("اضغط Start Broadcast عشان تبدأ المشاركة", systemImage: "hand.tap.fill")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.white.opacity(0.15)))
+            } else if screen.pendingAfterConnect {
+                Label("مشاركة الشاشة بتبدأ أول ما يرد", systemImage: "rectangle.on.rectangle")
+                    .font(.footnote.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Capsule().fill(Color.white.opacity(0.15)))
             }
         }
         .foregroundColor(.white)
-        .sheet(isPresented: $picking) {
-            ScreenQualitySheet { quality in
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { screen.start(quality) }
+        .animation(.spring(), value: screen.isSharing)
+    }
+}
+
+/// Attaches the quality sheet + auto-open on connect to a call screen.
+struct ScreenSharePresenter: ViewModifier {
+    @ObservedObject var screen: ScreenShareManager
+    let isActive: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $screen.showPicker) {
+                ScreenQualitySheet { quality in
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { screen.start(quality) }
+                }
             }
-        }
+            .onChange(of: isActive) { active in
+                if active { screen.callBecameActive() }
+            }
+            .onAppear {
+                if isActive { screen.callBecameActive() }
+            }
     }
 }
