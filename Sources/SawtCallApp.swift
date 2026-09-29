@@ -63,6 +63,17 @@ struct RootView: View {
             }
             .onAppear { model.autoLogin() }
 
+            // Hide chats in the app switcher.
+            if scenePhase != .active, model.currentUser != nil {
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial).ignoresSafeArea()
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 44, weight: .bold))
+                        .foregroundStyle(Theme.gradient)
+                }
+                .zIndex(2)
+            }
+
             // Don't lock over a ringing/active call.
             if lock.locked && call.state == .idle && groupCall.state == .idle {
                 LockScreen()

@@ -11,12 +11,33 @@ struct ChatTarget: Hashable, Identifiable {
 
 /// What travels inside the encrypted envelope.
 struct ChatContent: Codable {
-    var t: String            // "text" | "image" | "voice"
+    var t: String            // "text" | "image" | "voice" | "react" | "typing" | "timer"
     var text: String?
     var fk: String?          // attachment file key
     var w: Double?
     var h: Double?
-    var d: Double?           // voice duration (seconds)
+    var d: Double?           // voice duration / timer seconds
+    var r: String?           // reply: quoted message ID
+    var rs: String?          // reply: quoted snippet
+    var rn: String?          // reply: quoted sender
+    var x: Double?           // disappearing: seconds until the message vanishes
+    var e: String?           // reaction emoji ("" removes)
+    var tg: String?          // reaction target message ID
+}
+
+/// Per-message extras that ride along with the content.
+struct ChatMeta: Equatable {
+    var replyID: String?
+    var replySnippet: String?
+    var replySender: String?
+    var ttl: Double?
+
+    init(_ content: ChatContent) {
+        replyID = content.r
+        replySnippet = content.rs
+        replySender = content.rn
+        ttl = content.x
+    }
 }
 
 enum ChatBody: Equatable {
@@ -25,12 +46,26 @@ enum ChatBody: Equatable {
     case image(fileKey: String, aspect: Double)
     case voice(fileKey: String, duration: Double)
     case locked(String)
+    case reaction(target: String, emoji: String)
+    case typing
+    case timer(Double)
 
     init(_ content: ChatContent) {
         switch content.t {
         case "image": self = .image(fileKey: content.fk ?? "", aspect: (content.w ?? 1) / max(content.h ?? 1, 1))
         case "voice": self = .voice(fileKey: content.fk ?? "", duration: content.d ?? 0)
+        case "react": self = .reaction(target: content.tg ?? "", emoji: content.e ?? "")
+        case "typing": self = .typing
+        case "timer": self = .timer(content.d ?? 0)
         default: self = .text(content.text ?? "")
+        }
+    }
+
+    /// Control messages update state but never show as bubbles.
+    var isHidden: Bool {
+        switch self {
+        case .reaction, .typing: return true
+        default: return false
         }
     }
 }
@@ -58,6 +93,7 @@ final class ChatService: NSObject, ObservableObject {
 
     let keys = KeyDirectory()
     private var decoded: [String: ChatBody] = [:]
+    private var metas: [String: ChatMeta] = [:]
     private let imageCache = NSCache<NSString, UIImage>()
 
     private var im: V2TIMManager { V2TIMManager.sharedInstance() }
@@ -104,6 +140,13 @@ final class ChatService: NSObject, ObservableObject {
 
     // MARK: - Decoding
 
+    func meta(_ msgID: String) -> ChatMeta? { metas[msgID] }
+
+    func deleteLocally(_ msgs: [V2TIMMessage]) {
+        guard !msgs.isEmpty else { return }
+        im.deleteMessages(msgList: msgs, succ: { [weak self] in self?.refreshConversations() }, fail: nil)
+    }
+
     func cachedBody(_ msgID: String?) -> ChatBody? {
         guard let msgID else { return nil }
         return decoded[msgID]
@@ -135,6 +178,7 @@ final class ChatService: NSObject, ObservableObject {
             do {
                 let plain = try MessageCrypto.open(env, myID: self.myID, myKey: self.keys.myKey, senderKey: senderKey)
                 let content = try JSONDecoder().decode(ChatContent.self, from: plain)
+                if let id = msg.msgID { self.metas[id] = ChatMeta(content) }
                 self.finish(msg, ChatBody(content), completion)
             } catch {
                 self.finish(msg, .locked("🔒 ما تقدر تفتح هالرسالة على هالجهاز"), completion)
@@ -157,6 +201,9 @@ final class ChatService: NSObject, ObservableObject {
         case .image: return "📷 صورة"
         case .voice(_, let duration): return "🎤 رسالة صوتية (\(TimeInterval(duration).callDuration))"
         case .locked(let reason): return reason
+        case .reaction(_, let emoji): return emoji.isEmpty ? "شال تفاعله" : "تفاعل \(emoji)"
+        case .typing: return "يكتب…"
+        case .timer(let seconds): return seconds > 0 ? "⏱ فعّل الرسائل المؤقتة" : "⏱ وقّف الرسائل المؤقتة"
         }
     }
 
@@ -165,6 +212,7 @@ final class ChatService: NSObject, ObservableObject {
     /// Returns the created message right away (for optimistic UI); `done` reports the final result.
     @discardableResult
     func send(_ content: ChatContent, attachment: Data? = nil, to target: ChatTarget, members: [String],
+              onlineOnly: Bool = false,
               done: @escaping (V2TIMMessage, Bool, String?) -> Void) -> V2TIMMessage? {
         let recipientIDs = Array(Set((target.isGroup ? members : [target.id]) + [myID]))
         var recipients: [String: IdentityPublicKey] = [:]
@@ -188,9 +236,10 @@ final class ChatService: NSObject, ObservableObject {
         } else {
             message = im.createCustomMessage(data: envData)
         }
-        if let id = message.msgID {
+        if let id = message.msgID, !onlineOnly {
             let body = ChatBody(content)
             decoded[id] = body
+            metas[id] = ChatMeta(content)
             previews[id] = Self.previewText(body)
         }
 
@@ -199,12 +248,12 @@ final class ChatService: NSObject, ObservableObject {
             receiver: target.isGroup ? nil : target.id,
             groupID: target.isGroup ? target.id : nil,
             priority: priority,
-            onlineUserOnly: false,
+            onlineUserOnly: onlineOnly,
             offlinePushInfo: nil,
             progress: nil,
             succ: { [weak self] in
                 done(message, true, nil)
-                self?.refreshConversations()
+                if !onlineOnly { self?.refreshConversations() }
             },
             fail: { code, desc in done(message, false, "(\(code)) \(desc ?? "")") }
         )
@@ -305,3 +354,4 @@ extension ChatService: V2TIMAdvancedMsgListener {
         refreshConversations()
     }
 }
+

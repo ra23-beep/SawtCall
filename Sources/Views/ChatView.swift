@@ -8,6 +8,7 @@ struct ChatView: View {
     @StateObject private var vm: ChatViewModel
     @State private var draft = ""
     @State private var showPicker = false
+    @State private var showCamera = false
     @State private var showSafety = false
     @State private var showGroupInfo = false
     @State private var viewing: ViewedImage?
@@ -27,12 +28,23 @@ struct ChatView: View {
         target.isGroup ? (model.groups.first { $0.id == target.id }?.name ?? "قروب") : model.displayName(for: target.id)
     }
 
+    private var subtitle: String {
+        if let user = vm.typingUser {
+            return target.isGroup ? "\(model.displayName(for: user)) يكتب…" : "يكتب…"
+        }
+        if vm.ttl > 0, let option = ChatViewModel.timerOptions.first(where: { $0.1 == vm.ttl }) {
+            return "مشفّرة · تختفي بعد \(option.0)"
+        }
+        return "مشفّرة"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if !target.isGroup, chat.keyChanges.contains(target.id) {
                 keyChangedBanner
             }
             messagesList
+            if let reply = vm.replyingTo { replyBar(reply) }
             inputBar
         }
         .background(ChatBackground())
@@ -41,9 +53,10 @@ struct ChatView: View {
             ToolbarItem(placement: .principal) {
                 VStack(spacing: 1) {
                     Text(title).font(.headline)
-                    Label("مشفّرة", systemImage: "lock.fill")
+                    Label(subtitle, systemImage: vm.typingUser != nil ? "ellipsis.bubble.fill" : (vm.ttl > 0 ? "timer" : "lock.fill"))
                         .font(.caption2)
                         .foregroundColor(Theme.green)
+                        .animation(.easeInOut, value: subtitle)
                 }
             }
             ToolbarItemGroup(placement: .navigationBarTrailing) {
@@ -54,14 +67,34 @@ struct ChatView: View {
                         model.call.startCall(to: target.id)
                     }
                 } label: { Image(systemName: "phone.fill") }
-                Button {
-                    if target.isGroup { showGroupInfo = true } else { showSafety = true }
-                } label: { Image(systemName: target.isGroup ? "info.circle" : "lock.shield") }
+                Menu {
+                    Section("الرسائل المؤقتة") {
+                        ForEach(ChatViewModel.timerOptions, id: \.1) { option in
+                            Button {
+                                vm.setTimer(option.1)
+                            } label: {
+                                if vm.ttl == option.1 { Label(option.0, systemImage: "checkmark") } else { Text(option.0) }
+                            }
+                        }
+                    }
+                    Button {
+                        if target.isGroup { showGroupInfo = true } else { showSafety = true }
+                    } label: {
+                        Label(target.isGroup ? "معلومات القروب" : "رقم الأمان",
+                              systemImage: target.isGroup ? "info.circle" : "lock.shield")
+                    }
+                } label: { Image(systemName: "ellipsis.circle") }
             }
         }
         .onAppear { vm.start() }
+        .onChange(of: draft) { text in
+            if !text.isEmpty { vm.userIsTyping() }
+        }
         .sheet(isPresented: $showPicker) {
             ImagePicker { image in vm.sendImage(image) }
+        }
+        .fullScreenCover(isPresented: $showCamera) {
+            CameraPicker { image in vm.sendImage(image) }.ignoresSafeArea()
         }
         .sheet(isPresented: $showSafety) {
             SafetyNumberView(peerID: target.id).environmentObject(model).environmentObject(chat)
@@ -104,31 +137,90 @@ struct ChatView: View {
                     EncryptionNote()
                     ForEach(Array(vm.messages.enumerated()), id: \.element.id) { index, message in
                         let previous = index > 0 ? vm.messages[index - 1] : nil
-                        MessageRow(
-                            message: message,
-                            showSender: target.isGroup && !message.isSelf && previous?.sender != message.sender,
-                            senderName: model.displayName(for: message.sender),
-                            raw: vm.raw(message.id),
-                            onImageTap: { viewing = ViewedImage(image: $0) }
-                        )
-                        .id(message.id)
-                        .transition(.asymmetric(
-                            insertion: .scale(scale: 0.5, anchor: message.isSelf ? .bottomTrailing : .bottomLeading)
-                                .combined(with: .opacity),
-                            removal: .opacity
-                        ))
+                        row(message, previous: previous)
+                            .id(message.id)
+                            .transition(.asymmetric(
+                                insertion: .scale(scale: 0.5, anchor: message.isSelf ? .bottomTrailing : .bottomLeading)
+                                    .combined(with: .opacity),
+                                removal: .scale(scale: 0.8).combined(with: .opacity)
+                            ))
+                    }
+                    if vm.typingUser != nil {
+                        TypingBubble()
+                            .id("typing")
+                            .transition(.scale(scale: 0.5, anchor: .bottomLeading).combined(with: .opacity))
                     }
                 }
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
                 .animation(.spring(response: 0.38, dampingFraction: 0.72), value: vm.messages.count)
+                .animation(.spring(response: 0.35, dampingFraction: 0.7), value: vm.typingUser)
             }
             .onChange(of: vm.messages.last?.id) { id in
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo(id, anchor: .bottom) }
             }
+            .onChange(of: vm.typingUser) { user in
+                guard user != nil else { return }
+                withAnimation(.easeOut(duration: 0.25)) { proxy.scrollTo("typing", anchor: .bottom) }
+            }
             .onTapGesture { focused = false }
         }
+    }
+
+    @ViewBuilder
+    private func row(_ message: ChatMessage, previous: ChatMessage?) -> some View {
+        if case .timer(let seconds) = message.body {
+            SystemRow(text: timerText(seconds, by: message))
+        } else {
+            MessageRow(
+                message: message,
+                showSender: target.isGroup && !message.isSelf && previous?.sender != message.sender,
+                senderName: model.displayName(for: message.sender),
+                replySenderName: message.meta?.replySender.map { $0 == chat.myID ? "أنت" : model.displayName(for: $0) },
+                raw: vm.raw(message.id),
+                reactions: vm.reactions[message.id] ?? [:],
+                myID: chat.myID,
+                onImageTap: { viewing = ViewedImage(image: $0) },
+                onReply: {
+                    withAnimation { vm.replyingTo = message }
+                    focused = true
+                },
+                onReact: { vm.react($0, to: message) },
+                onDelete: { vm.deleteForMe(message) }
+            )
+        }
+    }
+
+    private func timerText(_ seconds: Double, by message: ChatMessage) -> String {
+        let who = message.isSelf ? "أنت" : model.displayName(for: message.sender)
+        guard seconds > 0, let option = ChatViewModel.timerOptions.first(where: { $0.1 == seconds }) else {
+            return "⏱ \(who) وقّف الرسائل المؤقتة"
+        }
+        return "⏱ \(who) خلّى الرسائل تختفي بعد \(option.0)"
+    }
+
+    private func replyBar(_ reply: ChatMessage) -> some View {
+        HStack(spacing: 10) {
+            Capsule().fill(Theme.green).frame(width: 4, height: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(reply.isSelf ? "ترد على نفسك" : "ترد على \(model.displayName(for: reply.sender))")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(Theme.green)
+                Text(ChatService.previewText(reply.body))
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            Button { withAnimation { vm.replyingTo = nil } } label: {
+                Image(systemName: "xmark.circle.fill").foregroundColor(.secondary)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.ultraThinMaterial)
+        .transition(.move(edge: .bottom).combined(with: .opacity))
     }
 
     private var inCall: Bool { model.call.state != .idle || model.groupCall.state != .idle }
@@ -139,9 +231,14 @@ struct ChatView: View {
                 RecordingBar(recorder: recorder, cancelling: cancelRecording)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
-                Button { showPicker = true } label: {
-                    Image(systemName: "photo.fill.on.rectangle.fill")
-                        .font(.system(size: 22))
+                Menu {
+                    Button { showPicker = true } label: { Label("الصور", systemImage: "photo.on.rectangle") }
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button { showCamera = true } label: { Label("الكاميرا", systemImage: "camera") }
+                    }
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.system(size: 26))
                         .foregroundColor(Theme.green)
                         .frame(width: 38, height: 38)
                 }
@@ -255,8 +352,22 @@ private struct MessageRow: View {
     let message: ChatMessage
     let showSender: Bool
     let senderName: String
+    let replySenderName: String?
     let raw: V2TIMMessage?
+    let reactions: [String: String]
+    let myID: String
     let onImageTap: (UIImage) -> Void
+    let onReply: () -> Void
+    let onReact: (String) -> Void
+    let onDelete: () -> Void
+
+    static let quickReactions = ["❤️", "😂", "👍", "😮", "😢", "🙏"]
+    @State private var heartBurst = false
+
+    private var copyText: String? {
+        if case .text(let text) = message.body { return text }
+        return nil
+    }
 
     var body: some View {
         HStack {
@@ -268,11 +379,73 @@ private struct MessageRow: View {
                         .foregroundColor(Theme.deep)
                         .padding(.horizontal, 8)
                 }
-                content
+                ZStack {
+                    content
+                        .contextMenu { menu }
+                        .onTapGesture(count: 2) { doubleTapHeart() }
+                    if heartBurst {
+                        Text("❤️")
+                            .font(.system(size: 54))
+                            .transition(.scale(scale: 0.2).combined(with: .opacity))
+                    }
+                }
+                if !reactions.isEmpty { reactionChips }
                 meta
             }
             if !message.isSelf { Spacer(minLength: 50) }
         }
+    }
+
+    @ViewBuilder
+    private var menu: some View {
+        Section("تفاعل") {
+            ForEach(Self.quickReactions, id: \.self) { emoji in
+                Button { onReact(emoji) } label: {
+                    Text(reactions[myID] == emoji ? "\(emoji)  ✓" : emoji)
+                }
+            }
+        }
+        Button { onReply() } label: { Label("رد", systemImage: "arrowshape.turn.up.left") }
+        if let copyText {
+            Button { UIPasteboard.general.string = copyText } label: { Label("نسخ", systemImage: "doc.on.doc") }
+        }
+        Button(role: .destructive) { onDelete() } label: { Label("حذف عندي", systemImage: "trash") }
+    }
+
+    private func doubleTapHeart() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        if reactions[myID] != "❤️" { onReact("❤️") }
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.5)) { heartBurst = true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            withAnimation(.easeOut(duration: 0.3)) { heartBurst = false }
+        }
+    }
+
+    private var reactionChips: some View {
+        let counts = Dictionary(grouping: Array(reactions.values), by: { $0 }).mapValues { $0.count }
+        let ordered = counts.keys.sorted { (counts[$0] ?? 0) > (counts[$1] ?? 0) }
+        return HStack(spacing: 4) {
+            ForEach(ordered, id: \.self) { emoji in
+                Button { onReact(emoji) } label: {
+                    HStack(spacing: 2) {
+                        Text(emoji)
+                        if (counts[emoji] ?? 0) > 1 { Text("\(counts[emoji] ?? 0)").font(.caption2.bold()) }
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        Capsule().fill(reactions[myID] == emoji ? Theme.green.opacity(0.25) : Color(.tertiarySystemBackground))
+                    )
+                    .overlay(Capsule().stroke(Color(.separator), lineWidth: 0.5))
+                }
+                .buttonStyle(.plain)
+                .transition(.scale.combined(with: .opacity))
+            }
+        }
+        .font(.system(size: 14))
+        .offset(y: -8)
+        .padding(.bottom, -8)
+        .animation(.spring(response: 0.3, dampingFraction: 0.6), value: reactions)
     }
 
     @ViewBuilder
@@ -283,31 +456,60 @@ private struct MessageRow: View {
         case .locked(let reason):
             bubble(Text(reason).font(.footnote).foregroundColor(.secondary))
         case .text(let text):
-            if text.isBigEmoji {
+            if text.isBigEmoji, message.meta?.replyID == nil {
                 BigEmoji(text: text)
             } else {
                 bubble(Text(text))
             }
         case .image(let key, let aspect):
-            EncryptedImage(raw: raw, fileKey: key, aspect: aspect, onTap: onImageTap)
+            VStack(alignment: .leading, spacing: 4) {
+                quoteView
+                EncryptedImage(raw: raw, fileKey: key, aspect: aspect, onTap: onImageTap)
+            }
         case .voice(let key, let duration):
-            VoiceBubble(id: message.id, raw: raw, fileKey: key, duration: duration, isSelf: message.isSelf)
+            VStack(alignment: .leading, spacing: 4) {
+                quoteView
+                VoiceBubble(id: message.id, raw: raw, fileKey: key, duration: duration, isSelf: message.isSelf)
+            }
+        case .reaction, .typing, .timer:
+            EmptyView()
+        }
+    }
+
+    @ViewBuilder
+    private var quoteView: some View {
+        if let snippet = message.meta?.replySnippet {
+            HStack(spacing: 6) {
+                Capsule().fill(message.isSelf ? Color.white : Theme.green).frame(width: 3)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(replySenderName ?? "").font(.caption2.weight(.bold))
+                    Text(snippet).font(.caption).lineLimit(2)
+                }
+                .opacity(0.9)
+            }
+            .padding(6)
+            .background(RoundedRectangle(cornerRadius: 10).fill((message.isSelf ? Color.white : Theme.green).opacity(0.15)))
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func bubble<V: View>(_ inner: V) -> some View {
-        inner
-            .foregroundColor(message.isSelf ? .white : .primary)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(message.isSelf ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color(.secondarySystemBackground)))
-            )
+        VStack(alignment: .leading, spacing: 6) {
+            quoteView
+            inner
+        }
+        .foregroundColor(message.isSelf ? .white : .primary)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .fill(message.isSelf ? AnyShapeStyle(Theme.gradient) : AnyShapeStyle(Color(.secondarySystemBackground)))
+        )
     }
 
     private var meta: some View {
         HStack(spacing: 4) {
+            if message.expiry != nil { Image(systemName: "timer") }
             Text(message.date, style: .time)
             if message.isSelf {
                 switch message.status {
@@ -320,6 +522,75 @@ private struct MessageRow: View {
         .font(.system(size: 10))
         .foregroundColor(.secondary)
         .padding(.horizontal, 6)
+    }
+}
+
+private struct SystemRow: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption2)
+            .foregroundColor(.secondary)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Capsule().fill(Color(.secondarySystemBackground)))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+    }
+}
+
+private struct TypingBubble: View {
+    @State private var phase = false
+
+    var body: some View {
+        HStack {
+            HStack(spacing: 5) {
+                ForEach(0..<3) { i in
+                    Circle()
+                        .fill(Color.secondary)
+                        .frame(width: 8, height: 8)
+                        .offset(y: phase ? -4 : 3)
+                        .animation(.easeInOut(duration: 0.45).repeatForever().delay(Double(i) * 0.15), value: phase)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Color(.secondarySystemBackground)))
+            Spacer()
+        }
+        .onAppear { phase = true }
+    }
+}
+
+struct CameraPicker: UIViewControllerRepresentable {
+    let onPick: (UIImage) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = .camera
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIImagePickerController, context: Context) {}
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    final class Coordinator: NSObject, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+        let parent: CameraPicker
+        init(_ parent: CameraPicker) { self.parent = parent }
+
+        func imagePickerController(_ picker: UIImagePickerController,
+                                   didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let image = info[.originalImage] as? UIImage { parent.onPick(image) }
+            parent.dismiss()
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.dismiss()
+        }
     }
 }
 

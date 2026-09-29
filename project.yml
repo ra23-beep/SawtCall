@@ -19,8 +19,8 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: صوت
-        CFBundleShortVersionString: "1.4"
-        CFBundleVersion: "5"
+        CFBundleShortVersionString: "1.5"
+        CFBundleVersion: "6"
         CFBundleDevelopmentRegion: ar
         CFBundleLocalizations: [ar]
         UILaunchScreen:
@@ -29,6 +29,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSMicrophoneUsageDescription: التطبيق يحتاج المايك عشان تقدر تكلّم ربعك.
         NSFaceIDUsageDescription: عشان تقفل التطبيق ببصمة الوجه.
+        NSCameraUsageDescription: عشان تصوّر وترسل صور مشفّرة لربعك.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sawtcall.app
