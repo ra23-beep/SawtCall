@@ -215,7 +215,21 @@ final class ChatService: NSObject, ObservableObject {
                     : "🔒 انرسلت بمفتاح قديم. أرسلنا مفتاحك الجديد، الرسايل الجاية بتوصل عادي."), completion)
             }
         }
-        if keys.key(for: env.s) != nil { open() } else { ensureKeys(for: [env.s], completion: open) }
+        if keys.key(for: env.s) != nil {
+            open()
+        } else {
+            // Never leave a message hanging if the profile lookup is slow or never answers.
+            var answered = false
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard !answered, let self, self.decoded[msg.msgID ?? ""] == nil else { return }
+                completion(.locked("🔑 ما وصل مفتاح المرسل للحين"))
+                if !msg.isSelf { self.announceKey(to: sender, request: true) }
+            }
+            ensureKeys(for: [env.s]) {
+                answered = true
+                open()
+            }
+        }
     }
 
     // MARK: - Key exchange
@@ -259,7 +273,7 @@ final class ChatService: NSObject, ObservableObject {
 
     static func previewText(_ body: ChatBody) -> String {
         switch body {
-        case .pending: return "…"
+        case .pending: return "رسالة جديدة"
         case .text(let text): return text
         case .image: return "📷 صورة"
         case .video: return "🎬 فيديو"

@@ -142,10 +142,7 @@ struct VideoBubble: View {
                 }
                 Color.black.opacity(0.25)
                 if loading {
-                    VStack(spacing: 6) {
-                        ProgressView().tint(.white)
-                        Text("🔒 فك تشفير الفيديو").font(.caption2).foregroundColor(.white)
-                    }
+                    ProgressView().tint(.white).scaleEffect(1.3)
                 } else {
                     Image(systemName: failed ? "exclamationmark.triangle.fill" : "play.circle.fill")
                         .font(.system(size: 50))

@@ -226,7 +226,9 @@ struct ChatView: View {
 
     @ViewBuilder
     private func row(_ message: ChatMessage, previous: ChatMessage?) -> some View {
-        if case .timer(let seconds) = message.body {
+        if case .pending = message.body {
+            EmptyView()
+        } else if case .timer(let seconds) = message.body {
             SystemRow(text: timerText(seconds, by: message))
         } else {
             MessageRow(
@@ -511,7 +513,7 @@ private struct MessageRow: View {
     private var content: some View {
         switch message.body {
         case .pending:
-            bubble(Text("🔒 جاري فك التشفير…").italic().foregroundColor(.secondary))
+            EmptyView()   // appears (animated) as soon as it's decrypted
         case .locked(let reason):
             bubble(Text(reason).font(.footnote).foregroundColor(.secondary))
         case .text(let text):
@@ -706,10 +708,7 @@ private struct EncryptedImage: View {
                 if failed {
                     Label("ما قدرنا نفتح الصورة", systemImage: "photo").font(.caption).foregroundColor(.secondary)
                 } else {
-                    VStack(spacing: 6) {
-                        ProgressView()
-                        Text("🔒 فك تشفير الصورة").font(.caption2).foregroundColor(.secondary)
-                    }
+                    ProgressView()
                 }
             }
         }
