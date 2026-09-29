@@ -1,58 +1,98 @@
 import SwiftUI
 
 struct CallView: View {
+    @EnvironmentObject var model: AppModel
     @EnvironmentObject var call: CallManager
+    @State private var pulse = false
+
+    private var name: String { model.displayName(for: call.peerID) }
+    private var isRinging: Bool { call.state == .outgoing || call.state == .incoming || call.state == .connecting }
 
     var body: some View {
         ZStack {
             LinearGradient(
-                colors: [Color(red: 0.05, green: 0.12, blue: 0.2), Color(red: 0.02, green: 0.35, blue: 0.3)],
+                colors: [Color(red: 0.02, green: 0.12, blue: 0.18), Color(red: 0.01, green: 0.33, blue: 0.32)],
                 startPoint: .top, endPoint: .bottom
             )
             .ignoresSafeArea()
 
-            VStack(spacing: 18) {
-                Spacer().frame(height: 40)
-                Avatar(name: call.peerID, size: 110)
-                Text(call.peerID)
-                    .font(.largeTitle.bold())
+            VStack(spacing: 16) {
+                encryptionPill
+                    .padding(.top, 24)
+
+                Spacer().frame(height: 20)
+
+                ZStack {
+                    if isRinging {
+                        ForEach(0..<3) { i in
+                            Circle()
+                                .stroke(Color.white.opacity(0.25), lineWidth: 2)
+                                .frame(width: 130, height: 130)
+                                .scaleEffect(pulse ? 2.1 : 1)
+                                .opacity(pulse ? 0 : 1)
+                                .animation(
+                                    .easeOut(duration: 2.2).repeatForever(autoreverses: false).delay(Double(i) * 0.7),
+                                    value: pulse
+                                )
+                        }
+                    }
+                    Avatar(name: name, size: 130)
+                        .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
+                }
+                .frame(height: 220)
+
+                Text(name)
+                    .font(.system(size: 32, weight: .bold, design: .rounded))
+                if name != call.peerID {
+                    Text("@\(call.peerID)").foregroundColor(.white.opacity(0.6))
+                }
                 Text(status)
-                    .font(.title3)
+                    .font(.title3.monospacedDigit())
                     .foregroundColor(.white.opacity(0.8))
 
                 if !call.safetyCode.isEmpty {
                     VStack(spacing: 6) {
-                        Label("مشفّرة من طرف لطرف", systemImage: "lock.fill")
-                            .font(.subheadline.bold())
+                        Text("رمز الأمان")
+                            .font(.caption)
+                            .foregroundColor(.white.opacity(0.7))
                         Text(call.safetyCode)
                             .font(.system(.title2, design: .monospaced).bold())
                             .environment(\.layoutDirection, .leftToRight)
-                        Text("قارنوا الرمز بينكم، لازم يكون نفسه عند الاثنين")
-                            .font(.caption)
-                            .foregroundColor(.white.opacity(0.7))
+                        Text("لازم يكون نفس الرمز عند الاثنين")
+                            .font(.caption2)
+                            .foregroundColor(.white.opacity(0.6))
                     }
-                    .padding()
-                    .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.1)))
+                    .padding(.vertical, 12)
+                    .padding(.horizontal, 22)
+                    .background(RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(0.1)))
+                    .padding(.top, 8)
                 }
 
                 Spacer()
                 controls
-                    .padding(.bottom, 40)
+                    .padding(.bottom, 44)
             }
             .foregroundColor(.white)
             .padding(.horizontal)
         }
+        .onAppear { pulse = true }
+    }
+
+    private var encryptionPill: some View {
+        Label("مشفّرة من طرف لطرف", systemImage: "lock.fill")
+            .font(.footnote.weight(.semibold))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(Capsule().fill(Color.white.opacity(0.12)))
     }
 
     private var status: String {
         switch call.state {
         case .idle: return ""
-        case .outgoing: return "يتصل…"
-        case .incoming: return "مكالمة واردة"
+        case .outgoing: return "يرن…"
+        case .incoming: return "يتصل عليك…"
         case .connecting: return "جاري الربط المشفّر…"
-        case .active:
-            let s = Int(call.duration)
-            return String(format: "%02d:%02d", s / 60, s % 60)
+        case .active: return call.duration.callDuration
         case .ended(let reason): return reason
         }
     }
@@ -61,22 +101,22 @@ struct CallView: View {
     private var controls: some View {
         switch call.state {
         case .incoming:
-            HStack(spacing: 80) {
-                RoundButton(icon: "phone.down.fill", color: .red, label: "رفض") { call.decline() }
-                RoundButton(icon: "phone.fill", color: .green, label: "رد") { call.accept() }
+            HStack(spacing: 90) {
+                RoundButton(icon: "phone.down.fill", fill: .red, label: "رفض") { call.decline() }
+                RoundButton(icon: "phone.fill", fill: Theme.green, label: "رد") { call.accept() }
             }
         case .outgoing, .connecting, .active:
-            HStack(spacing: 36) {
+            HStack(spacing: 34) {
                 RoundButton(
                     icon: call.isMuted ? "mic.slash.fill" : "mic.fill",
-                    color: call.isMuted ? Color.white : Color.white.opacity(0.2),
+                    fill: call.isMuted ? .white : .white.opacity(0.15),
                     iconColor: call.isMuted ? .black : .white,
-                    label: "كتم"
+                    label: call.isMuted ? "مكتوم" : "كتم"
                 ) { call.isMuted.toggle() }
-                RoundButton(icon: "phone.down.fill", color: .red, label: "إنهاء") { call.hangUp() }
+                RoundButton(icon: "phone.down.fill", fill: .red, label: "إنهاء") { call.hangUp() }
                 RoundButton(
-                    icon: "speaker.wave.2.fill",
-                    color: call.isSpeaker ? Color.white : Color.white.opacity(0.2),
+                    icon: call.isSpeaker ? "speaker.wave.3.fill" : "speaker.fill",
+                    fill: call.isSpeaker ? .white : .white.opacity(0.15),
                     iconColor: call.isSpeaker ? .black : .white,
                     label: "سبيكر"
                 ) { call.isSpeaker.toggle() }
@@ -89,7 +129,7 @@ struct CallView: View {
 
 private struct RoundButton: View {
     let icon: String
-    let color: Color
+    let fill: Color
     var iconColor: Color = .white
     let label: String
     let action: () -> Void
@@ -98,10 +138,10 @@ private struct RoundButton: View {
         VStack(spacing: 8) {
             Button(action: action) {
                 Image(systemName: icon)
-                    .font(.system(size: 28))
+                    .font(.system(size: 26, weight: .semibold))
                     .foregroundColor(iconColor)
-                    .frame(width: 72, height: 72)
-                    .background(Circle().fill(color))
+                    .frame(width: 74, height: 74)
+                    .background(Circle().fill(fill))
             }
             Text(label).font(.caption)
         }

@@ -4,9 +4,11 @@ import ImSDK_Plus
 struct Friend: Identifiable, Hashable {
     let id: String
     let remark: String?
+    var nickname: String?
 
     var title: String {
         if let remark, !remark.isEmpty { return remark }
+        if let nickname, !nickname.isEmpty { return nickname }
         return id
     }
 }
@@ -17,6 +19,8 @@ final class AppModel: NSObject, ObservableObject {
     @Published private(set) var friends: [Friend] = []
     @Published private(set) var requests: [V2TIMFriendApplication] = []
     @Published private(set) var isLoading = false
+    @Published private(set) var nicknames: [String: String] = [:]
+    @Published private(set) var myNickname = ""
     @Published var alert: String?
 
     let call = CallManager()
@@ -26,23 +30,35 @@ final class AppModel: NSObject, ObservableObject {
         static let appID = "sdkAppID"
         static let userID = "userID"
         static let secret = "secretKey"
+        static let nickname = "nickname"
+    }
+
+    var savedNickname: String {
+        UserDefaults.standard.string(forKey: Keys.nickname) ?? ""
+    }
+
+    var needsAppID: Bool { BuildConfig.sdkAppID <= 0 }
+    var needsSecret: Bool { BuildConfig.secretKey.isEmpty }
+
+    /// Best name to show for a user ID (remark > nickname > ID).
+    func displayName(for userID: String) -> String {
+        if let friend = friends.first(where: { $0.id == userID }) { return friend.title }
+        if let nick = nicknames[userID], !nick.isEmpty { return nick }
+        return userID
     }
 
     var savedAppID: Int {
-        let stored = UserDefaults.standard.integer(forKey: Keys.appID)
-        return stored > 0 ? stored : BuildConfig.sdkAppID
+        if BuildConfig.sdkAppID > 0 { return BuildConfig.sdkAppID }
+        return UserDefaults.standard.integer(forKey: Keys.appID)
     }
 
     var savedSecret: String {
-        Keychain.get(Keys.secret) ?? BuildConfig.secretKey
+        if !BuildConfig.secretKey.isEmpty { return BuildConfig.secretKey }
+        return Keychain.get(Keys.secret) ?? ""
     }
 
     var savedUserID: String {
         UserDefaults.standard.string(forKey: Keys.userID) ?? ""
-    }
-
-    var hasBuiltInKeys: Bool {
-        BuildConfig.sdkAppID > 0 && !BuildConfig.secretKey.isEmpty
     }
 
     private var im: V2TIMManager { V2TIMManager.sharedInstance() }
@@ -51,10 +67,11 @@ final class AppModel: NSObject, ObservableObject {
 
     func autoLogin() {
         guard currentUser == nil, !isLoading, !savedUserID.isEmpty, savedAppID > 0, !savedSecret.isEmpty else { return }
-        login(appID: savedAppID, secret: savedSecret, userID: savedUserID)
+        login(appID: savedAppID, secret: savedSecret, userID: savedUserID, nickname: savedNickname)
     }
 
-    func login(appID: Int, secret: String, userID rawUserID: String) {
+    func login(appID: Int, secret: String, userID rawUserID: String, nickname rawNickname: String) {
+        let nickname = rawNickname.trimmingCharacters(in: .whitespacesAndNewlines)
         let userID = rawUserID.trimmingCharacters(in: .whitespacesAndNewlines)
         let secret = secret.trimmingCharacters(in: .whitespacesAndNewlines)
         guard appID > 0, !secret.isEmpty else {
@@ -96,6 +113,8 @@ final class AppModel: NSObject, ObservableObject {
             Keychain.set(secret, for: Keys.secret)
             self.call.configure(sdkAppID: appID, userID: userID, userSig: sig)
             self.currentUser = userID
+            if !nickname.isEmpty { self.setNickname(nickname) }
+            self.myNickname = nickname
             self.refreshAll()
         }, fail: { [weak self] code, desc in
             self?.isLoading = false
@@ -112,6 +131,18 @@ final class AppModel: NSObject, ObservableObject {
         requests = []
     }
 
+    func setNickname(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let info = V2TIMUserFullInfo()
+        info.nickName = name
+        im.setSelfInfo(info: info, succ: { [weak self] in
+            UserDefaults.standard.set(name, forKey: Keys.nickname)
+            self?.myNickname = name
+        }, fail: { [weak self] code, desc in
+            self?.alert = "تعذّر حفظ الاسم (\(code)): \(desc ?? "")"
+        })
+    }
+
     static func isValidUserID(_ id: String) -> Bool {
         guard !id.isEmpty, id.utf8.count <= 32 else { return false }
         return id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "_" || $0 == "-") }
@@ -126,15 +157,35 @@ final class AppModel: NSObject, ObservableObject {
 
     func refreshFriends() {
         im.getFriendList(succ: { [weak self] list in
-            self?.friends = (list ?? [])
+            guard let self else { return }
+            self.friends = (list ?? [])
                 .compactMap { info -> Friend? in
                     guard let id = info.userID else { return nil }
-                    return Friend(id: id, remark: info.friendRemark)
+                    return Friend(id: id, remark: info.friendRemark, nickname: self.nicknames[id])
                 }
                 .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            self.loadNicknames(self.friends.map(\.id))
         }, fail: { [weak self] code, desc in
             self?.alert = "تعذّر جلب الأصدقاء (\(code)): \(desc ?? "")"
         })
+    }
+
+    /// Fetches nicknames for users (friends, callers) we don't know yet.
+    func loadNicknames(_ ids: [String]) {
+        let missing = Array(Set(ids.filter { nicknames[$0] == nil }))
+        guard !missing.isEmpty else { return }
+        im.getUsersInfo(missing, succ: { [weak self] infos in
+            guard let self else { return }
+            for info in infos ?? [] {
+                guard let id = info.userID else { continue }
+                self.nicknames[id] = info.nickName ?? ""
+            }
+            self.friends = self.friends.map { friend in
+                var updated = friend
+                updated.nickname = self.nicknames[friend.id]
+                return updated
+            }
+        }, fail: { _, _ in })
     }
 
     func refreshRequests() {
@@ -156,7 +207,7 @@ final class AppModel: NSObject, ObservableObject {
         application.userID = id
         application.addType = V2TIMFriendType(rawValue: 2) ?? application.addType // both ways
         application.addSource = "AddSource_Type_iOS"
-        application.addWording = "\(currentUser ?? "") يبي يضيفك"
+        application.addWording = "\(myNickname.isEmpty ? (currentUser ?? "") : myNickname) يبي يضيفك"
         im.addFriend(application: application, succ: { [weak self] result in
             let code = result?.resultCode ?? 0
             switch code {
@@ -216,7 +267,7 @@ extension AppModel: V2TIMSDKListener {
     func onUserSigExpired() {
         let id = savedUserID
         currentUser = nil
-        login(appID: savedAppID, secret: savedSecret, userID: id)
+        login(appID: savedAppID, secret: savedSecret, userID: id, nickname: savedNickname)
     }
 }
 

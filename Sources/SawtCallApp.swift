@@ -9,7 +9,6 @@ struct SawtCallApp: App {
             RootView()
                 .environmentObject(model)
                 .environmentObject(model.call)
-                .environment(\.layoutDirection, .rightToLeft)
         }
     }
 }
@@ -23,13 +22,13 @@ struct RootView: View {
             if model.currentUser == nil {
                 LoginView()
             } else {
-                FriendsView()
+                MainTabView()
             }
         }
         .fullScreenCover(isPresented: Binding(get: { call.state != .idle }, set: { _ in })) {
             CallView()
+                .environmentObject(model)
                 .environmentObject(call)
-                .environment(\.layoutDirection, .rightToLeft)
         }
         .alert(
             model.alert ?? "",
@@ -37,6 +36,29 @@ struct RootView: View {
         ) {
             Button("تمام", role: .cancel) {}
         }
+        .onChange(of: call.peerID) { id in
+            if !id.isEmpty { model.loadNicknames([id]) }
+        }
         .onAppear { model.autoLogin() }
+    }
+}
+
+struct MainTabView: View {
+    @EnvironmentObject var model: AppModel
+    @State private var tab = 1
+
+    var body: some View {
+        TabView(selection: $tab) {
+            RecentsView()
+                .tabItem { Label("المكالمات", systemImage: "phone.fill") }
+                .tag(0)
+            FriendsView()
+                .tabItem { Label("الأصدقاء", systemImage: "person.2.fill") }
+                .badge(model.requests.count)
+                .tag(1)
+            ProfileView()
+                .tabItem { Label("حسابي", systemImage: "person.crop.circle.fill") }
+                .tag(2)
+        }
     }
 }

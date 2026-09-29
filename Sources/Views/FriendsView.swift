@@ -1,88 +1,130 @@
+import ImSDK_Plus
 import SwiftUI
 
 struct FriendsView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var call: CallManager
     @State private var showAdd = false
+    @State private var showShare = false
+    @State private var search = ""
+
+    private var filtered: [Friend] {
+        let q = search.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return model.friends }
+        return model.friends.filter {
+            $0.title.localizedCaseInsensitiveContains(q) || $0.id.localizedCaseInsensitiveContains(q)
+        }
+    }
 
     var body: some View {
         NavigationView {
-            List {
-                if !model.requests.isEmpty {
-                    Section(header: Text("طلبات الصداقة")) {
-                        ForEach(model.requests, id: \.self) { request in
-                            HStack {
-                                Avatar(name: request.userID ?? "?")
-                                Text(request.userID ?? "")
-                                Spacer()
-                                Button { model.refuseRequest(request) } label: {
-                                    Image(systemName: "xmark.circle.fill").font(.title2).foregroundColor(.red)
-                                }
-                                Button { model.acceptRequest(request) } label: {
-                                    Image(systemName: "checkmark.circle.fill").font(.title2).foregroundColor(.green)
-                                }
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                }
-
-                Section(header: Text("الأصدقاء")) {
-                    if model.friends.isEmpty {
-                        Text("ما عندك ربع للحين. اضغط + وأضف صديقك بمعرّفه.")
-                            .foregroundColor(.secondary)
-                    }
-                    ForEach(model.friends) { friend in
-                        HStack {
-                            Avatar(name: friend.title)
-                            VStack(alignment: .leading) {
-                                Text(friend.title).font(.headline)
-                                if friend.title != friend.id {
-                                    Text(friend.id).font(.caption).foregroundColor(.secondary)
-                                }
-                            }
-                            Spacer()
-                            Button { call.startCall(to: friend.id) } label: {
-                                Image(systemName: "phone.fill")
-                                    .foregroundColor(.white)
-                                    .padding(10)
-                                    .background(Circle().fill(Color.green))
-                            }
-                            .buttonStyle(.borderless)
-                        }
-                    }
-                    .onDelete { offsets in
-                        offsets.map { model.friends[$0].id }.forEach(model.removeFriend)
-                    }
+            Group {
+                if model.friends.isEmpty && model.requests.isEmpty {
+                    EmptyStateView(
+                        icon: "person.2.wave.2.fill",
+                        title: "ما عندك ربع للحين",
+                        message: "أضف صديقك بمعرّفه، أو شارك معرّفك معه عشان يضيفك.",
+                        buttonTitle: "أضف صديق",
+                        action: { showAdd = true }
+                    )
+                    .frame(maxHeight: .infinity)
+                    .background(Color(.systemGroupedBackground))
+                } else {
+                    list
                 }
             }
-            .navigationTitle("صوت")
+            .navigationTitle("الأصدقاء")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showAdd = true } label: { Image(systemName: "person.badge.plus") }
                 }
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Menu {
-                        Text("معرّفك: \(model.currentUser ?? "")")
-                        Button {
-                            UIPasteboard.general.string = model.currentUser
-                        } label: { Label("نسخ معرّفي", systemImage: "doc.on.doc") }
-                        Button(role: .destructive) { model.logout() } label: {
-                            Label("تسجيل خروج", systemImage: "rectangle.portrait.and.arrow.right")
-                        }
-                    } label: {
-                        Image(systemName: "person.crop.circle")
-                    }
+                    Button { showShare = true } label: { Image(systemName: "square.and.arrow.up") }
                 }
             }
-            .refreshable { model.refreshAll() }
             .sheet(isPresented: $showAdd) {
-                AddFriendView()
-                    .environmentObject(model)
-                    .environment(\.layoutDirection, .rightToLeft)
+                AddFriendView().environmentObject(model)
+            }
+            .sheet(isPresented: $showShare) {
+                ShareSheet(items: ["ضيفني في تطبيق صوت، معرّفي: \(model.currentUser ?? "")"])
             }
         }
         .navigationViewStyle(.stack)
+    }
+
+    private var list: some View {
+        List {
+            if !model.requests.isEmpty {
+                Section(header: Text("طلبات صداقة جديدة")) {
+                    ForEach(model.requests, id: \.self) { request in
+                        RequestRow(request: request)
+                    }
+                }
+            }
+
+            Section(header: Text("\(model.friends.count) صديق")) {
+                ForEach(filtered) { friend in
+                    HStack(spacing: 14) {
+                        Avatar(name: friend.title)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(friend.title).font(.body.weight(.semibold))
+                            Text("@\(friend.id)").font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button { call.startCall(to: friend.id) } label: {
+                            Image(systemName: "phone.fill")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundColor(.white)
+                                .frame(width: 40, height: 40)
+                                .background(Circle().fill(Theme.gradient))
+                        }
+                        .buttonStyle(.borderless)
+                    }
+                    .padding(.vertical, 4)
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) { model.removeFriend(friend.id) } label: {
+                            Label("حذف", systemImage: "trash")
+                        }
+                    }
+                }
+            }
+        }
+        .listStyle(.insetGrouped)
+        .searchable(text: $search, prompt: "دوّر على صديق")
+        .refreshable { model.refreshAll() }
+    }
+}
+
+private struct RequestRow: View {
+    @EnvironmentObject var model: AppModel
+    let request: V2TIMFriendApplication
+
+    var body: some View {
+        let name = (request.nickName?.isEmpty == false ? request.nickName : request.userID) ?? "?"
+        HStack(spacing: 14) {
+            Avatar(name: name)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(name).font(.body.weight(.semibold))
+                Text("@\(request.userID ?? "")").font(.caption).foregroundColor(.secondary)
+            }
+            Spacer()
+            Button { model.refuseRequest(request) } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.red)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Color.red.opacity(0.12)))
+            }
+            Button { model.acceptRequest(request) } label: {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundColor(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Circle().fill(Theme.green))
+            }
+        }
+        .buttonStyle(.borderless)
+        .padding(.vertical, 4)
     }
 }
 
@@ -94,13 +136,25 @@ struct AddFriendView: View {
 
     var body: some View {
         NavigationView {
-            Form {
-                Section(footer: Text("اطلب من صديقك معرّفه (يلقاه من أيقونة الحساب فوق). بيوصله طلب ولازم يقبله.")) {
+            VStack(spacing: 22) {
+                Image(systemName: "person.crop.circle.badge.plus")
+                    .font(.system(size: 54))
+                    .foregroundStyle(Theme.gradient)
+                    .padding(.top, 30)
+                Text("اكتب معرّف صديقك، ويوصله طلب يقبله.")
+                    .foregroundColor(.secondary)
+                    .multilineTextAlignment(.center)
+
+                HStack {
+                    Text("@").foregroundColor(.secondary)
                     TextField("معرّف صديقك", text: $friendID)
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
-                        .environment(\.layoutDirection, .leftToRight)
+                        .keyboardType(.asciiCapable)
                 }
+                .padding(16)
+                .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemGroupedBackground)))
+
                 Button {
                     sending = true
                     model.addFriend(friendID) { ok in
@@ -108,38 +162,24 @@ struct AddFriendView: View {
                         if ok { dismiss() }
                     }
                 } label: {
-                    HStack {
-                        Spacer()
-                        if sending { ProgressView() } else { Text("إرسال طلب صداقة").bold() }
-                        Spacer()
+                    HStack(spacing: 8) {
+                        if sending { ProgressView().tint(.white) }
+                        Text("إرسال الطلب")
                     }
                 }
+                .buttonStyle(PrimaryButtonStyle())
                 .disabled(friendID.isEmpty || sending)
+                .opacity(friendID.isEmpty ? 0.6 : 1)
+
+                Spacer()
             }
+            .padding(24)
+            .background(Color(.systemGroupedBackground).ignoresSafeArea())
             .navigationTitle("إضافة صديق")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("إلغاء") { dismiss() } }
             }
         }
-    }
-}
-
-struct Avatar: View {
-    let name: String
-    var size: CGFloat = 40
-
-    var body: some View {
-        Text(String(name.prefix(1)).uppercased())
-            .font(.system(size: size * 0.45, weight: .bold))
-            .foregroundColor(.white)
-            .frame(width: size, height: size)
-            .background(Circle().fill(color))
-    }
-
-    private var color: Color {
-        let palette: [Color] = [.blue, .purple, .orange, .pink, .teal, .indigo, .green]
-        let sum = name.unicodeScalars.reduce(0) { $0 + Int($1.value) }
-        return palette[sum % palette.count]
     }
 }

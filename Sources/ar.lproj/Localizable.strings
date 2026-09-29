@@ -1,0 +1,2 @@
+/* The app's UI is written in Arabic; this file makes iOS run it as an Arabic (right-to-left) app. */
+"صوت" = "صوت";

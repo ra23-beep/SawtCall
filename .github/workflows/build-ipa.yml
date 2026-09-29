@@ -18,17 +18,15 @@ jobs:
           TRTC_SDKAPPID: ${{ secrets.TRTC_SDKAPPID }}
           TRTC_SECRETKEY: ${{ secrets.TRTC_SECRETKEY }}
         run: |
-          if [ -n "$TRTC_SDKAPPID" ] && [ -n "$TRTC_SECRETKEY" ]; then
-            cat > Sources/BuildConfig.swift <<EOF
+          cat > Sources/BuildConfig.swift <<EOF
           enum BuildConfig {
-              static let sdkAppID: Int = $TRTC_SDKAPPID
-              static let secretKey: String = "$TRTC_SECRETKEY"
+              static let sdkAppID: Int = ${TRTC_SDKAPPID:-0}
+              static let secretKey: String = "${TRTC_SECRETKEY}"
           }
           EOF
-            echo "Keys injected."
-          else
-            echo "No secrets set — keys will be entered inside the app."
-          fi
+          [ -n "$TRTC_SDKAPPID" ] && echo "SDKAppID injected."
+          [ -n "$TRTC_SECRETKEY" ] && echo "SecretKey injected."
+          true
 
       - name: Generate Xcode project
         run: |

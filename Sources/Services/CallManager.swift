@@ -14,6 +14,19 @@ enum CallState: Equatable {
     case ended(String)
 }
 
+struct CallRecord: Codable, Identifiable {
+    enum Status: String, Codable {
+        case answered, missed, declined, notAnswered
+    }
+
+    var id = UUID()
+    let peerID: String
+    let outgoing: Bool
+    let date: Date
+    let duration: TimeInterval
+    let status: Status
+}
+
 /// Call flow:
 /// 1. Caller sends a Chat signaling invite carrying a room ID + an ephemeral X25519 public key.
 /// 2. Callee accepts with its own ephemeral public key.
@@ -23,6 +36,7 @@ final class CallManager: NSObject, ObservableObject {
     @Published private(set) var peerID = ""
     @Published private(set) var safetyCode = ""
     @Published private(set) var duration: TimeInterval = 0
+    @Published private(set) var history: [CallRecord] = []
     @Published var isMuted = false {
         didSet { trtc.muteLocalAudio(isMuted) }
     }
@@ -51,6 +65,12 @@ final class CallManager: NSObject, ObservableObject {
     private var ringTimer: Timer?
     private var timeoutWork: DispatchWorkItem?
 
+    // Bookkeeping for the call history entry of the current call.
+    private var callStarted: Date?
+    private var isOutgoingCall = false
+    private var wasConnected = false
+    private var declinedByMe = false
+
     override init() {
         super.init()
         trtc.addDelegate(self)
@@ -60,6 +80,12 @@ final class CallManager: NSObject, ObservableObject {
         self.sdkAppID = sdkAppID
         self.myID = userID
         self.userSig = userSig
+        loadHistory()
+    }
+
+    func clearHistory() {
+        history = []
+        saveHistory()
     }
 
     // MARK: - Actions
@@ -71,6 +97,7 @@ final class CallManager: NSObject, ObservableObject {
         peerID = peer
         roomID = room
         myKey = key
+        beginRecord(outgoing: true)
         state = .outgoing
 
         let data = encode(Payload(room: room, pk: CallCrypto.publicKeyString(key)))
@@ -109,6 +136,7 @@ final class CallManager: NSObject, ObservableObject {
     func decline() {
         guard state == .incoming, let id = inviteID else { return }
         V2TIMManager.sharedInstance().reject(inviteID: id, data: nil, succ: nil, fail: nil)
+        declinedByMe = true
         finish(nil)
     }
 
@@ -165,6 +193,7 @@ final class CallManager: NSObject, ObservableObject {
     }
 
     private func finish(_ reason: String?) {
+        endRecord()
         stopRinging()
         timeoutWork?.cancel()
         timeoutWork = nil
@@ -191,6 +220,48 @@ final class CallManager: NSObject, ObservableObject {
             }
         } else {
             state = .idle
+        }
+    }
+
+    // MARK: - History
+
+    private var historyKey: String { "callHistory.\(myID)" }
+
+    private func beginRecord(outgoing: Bool) {
+        callStarted = Date()
+        isOutgoingCall = outgoing
+        wasConnected = false
+        declinedByMe = false
+    }
+
+    private func endRecord() {
+        guard let started = callStarted, !peerID.isEmpty else { return }
+        callStarted = nil
+        let status: CallRecord.Status
+        if wasConnected {
+            status = .answered
+        } else if isOutgoingCall {
+            status = .notAnswered
+        } else {
+            status = declinedByMe ? .declined : .missed
+        }
+        let record = CallRecord(peerID: peerID, outgoing: isOutgoingCall, date: started,
+                                duration: wasConnected ? duration : 0, status: status)
+        history.insert(record, at: 0)
+        if history.count > 200 { history.removeLast(history.count - 200) }
+        saveHistory()
+    }
+
+    private func loadHistory() {
+        guard let data = UserDefaults.standard.data(forKey: historyKey),
+              let saved = try? JSONDecoder().decode([CallRecord].self, from: data)
+        else { history = []; return }
+        history = saved
+    }
+
+    private func saveHistory() {
+        if let data = try? JSONEncoder().encode(history) {
+            UserDefaults.standard.set(data, forKey: historyKey)
         }
     }
 
@@ -249,6 +320,7 @@ extension CallManager: V2TIMSignalingListener {
         peerID = inviter
         roomID = room
         peerPublicKey = pk
+        beginRecord(outgoing: false)
         state = .incoming
         startRinging()
     }
@@ -292,6 +364,7 @@ extension CallManager: TRTCCloudDelegate {
     func onRemoteUserEnterRoom(_ userId: String) {
         guard userId == peerID, state == .connecting else { return }
         timeoutWork?.cancel()
+        wasConnected = true
         state = .active
         let start = Date()
         durationTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
