@@ -3,6 +3,7 @@ import UIKit
 
 struct ProfileView: View {
     @EnvironmentObject var model: AppModel
+    @EnvironmentObject var lock: AppLock
     @State private var editingName = false
     @State private var newName = ""
     @State private var showShare = false
@@ -45,11 +46,15 @@ struct ProfileView: View {
                     }
                 }
 
-                Section(header: Text("الخصوصية")) {
+                Section(header: Text("الخصوصية والأمان")) {
+                    Toggle(isOn: $lock.enabled) {
+                        Label("قفل التطبيق ببصمة الوجه", systemImage: "faceid")
+                    }
+                    .tint(Theme.green)
                     Label {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("تشفير من طرف لطرف").font(.body.weight(.semibold))
-                            Text("كل مكالمة لها مفتاح جديد يتولّد على الجوالين بس (AES‑256‑GCM). قارنوا رمز الأمان في المكالمة للتأكد.")
+                            Text("الرسائل والصور: مفتاح هوية X25519 خاص فيك ما يطلع من جوالك، وكل رسالة لها مفتاح AES‑256‑GCM جديد. المكالمات: مفتاح جديد لكل مكالمة (AES‑256‑GCM). السيرفر يشوف بيانات مشفّرة بس.")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }

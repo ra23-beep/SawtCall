@@ -33,6 +33,7 @@ final class AppModel: NSObject, ObservableObject {
 
     let call = CallManager()
     let groupCall = GroupCallManager()
+    let chat = ChatService()
     private var initializedAppID: Int?
 
     override init() {
@@ -121,6 +122,8 @@ final class AppModel: NSObject, ObservableObject {
             im.addSignalingListener(listener: call)
             im.addSignalingListener(listener: groupCall)
             im.addGroupListener(listener: self)
+            im.removeAdvancedMsgListener(listener: chat)
+            im.addAdvancedMsgListener(listener: chat)
         }
 
         isLoading = true
@@ -132,6 +135,8 @@ final class AppModel: NSObject, ObservableObject {
             Keychain.set(secret, for: Keys.secret)
             self.call.configure(sdkAppID: appID, userID: userID, userSig: sig)
             self.groupCall.configure(sdkAppID: appID, userID: userID, userSig: sig)
+            self.chat.configure(userID: userID)
+            self.chat.refreshConversations()
             self.currentUser = userID
             if !nickname.isEmpty { self.setNickname(nickname) }
             self.myNickname = nickname

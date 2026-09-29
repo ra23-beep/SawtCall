@@ -64,6 +64,7 @@ struct FriendsView: View {
 
             Section(header: Text("\(model.friends.count) صديق")) {
                 ForEach(filtered) { friend in
+                    NavigationLink(destination: model.chatView(for: ChatTarget(isGroup: false, id: friend.id))) {
                     HStack(spacing: 14) {
                         Avatar(name: friend.title)
                         VStack(alignment: .leading, spacing: 3) {
@@ -79,6 +80,7 @@ struct FriendsView: View {
                                 .background(Circle().fill(Theme.gradient))
                         }
                         .buttonStyle(.borderless)
+                    }
                     }
                     .padding(.vertical, 4)
                     .swipeActions(edge: .trailing) {

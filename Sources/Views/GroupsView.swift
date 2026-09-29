@@ -20,7 +20,7 @@ struct GroupsView: View {
                 } else {
                     List {
                         ForEach(model.groups) { group in
-                            NavigationLink(destination: GroupDetailView(groupID: group.id)) {
+                            NavigationLink(destination: model.chatView(for: ChatTarget(isGroup: true, id: group.id))) {
                                 GroupRow(group: group)
                             }
                         }
