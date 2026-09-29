@@ -11,6 +11,9 @@ struct ChatView: View {
     @State private var showSafety = false
     @State private var showGroupInfo = false
     @State private var viewing: ViewedImage?
+    @StateObject private var recorder = VoiceRecorder()
+    @State private var cancelRecording = false
+    @State private var micPressed = false
     @FocusState private var focused: Bool
 
     private let target: ChatTarget
@@ -128,37 +131,86 @@ struct ChatView: View {
         }
     }
 
+    private var inCall: Bool { model.call.state != .idle || model.groupCall.state != .idle }
+
     private var inputBar: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            Button { showPicker = true } label: {
-                Image(systemName: "photo.fill.on.rectangle.fill")
-                    .font(.system(size: 22))
-                    .foregroundColor(Theme.green)
-                    .frame(width: 38, height: 38)
+            if recorder.isRecording {
+                RecordingBar(recorder: recorder, cancelling: cancelRecording)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
+                Button { showPicker = true } label: {
+                    Image(systemName: "photo.fill.on.rectangle.fill")
+                        .font(.system(size: 22))
+                        .foregroundColor(Theme.green)
+                        .frame(width: 38, height: 38)
+                }
+                TextField("رسالة مشفّرة…", text: $draft)
+                    .focused($focused)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .background(Capsule().fill(Color(.secondarySystemBackground)))
+                    .submitLabel(.send)
+                    .onSubmit(send)
             }
-            TextField("رسالة مشفّرة…", text: $draft)
-                .focused($focused)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Capsule().fill(Color(.secondarySystemBackground)))
-                .submitLabel(.send)
-                .onSubmit(send)
-            Button(action: send) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 17, weight: .bold))
-                    .foregroundColor(.white)
-                    .frame(width: 38, height: 38)
-                    .background(Circle().fill(Theme.gradient))
-                    .rotationEffect(.degrees(draft.isEmpty ? -90 : 0))
-                    .scaleEffect(draft.isEmpty ? 0.85 : 1)
-                    .opacity(draft.isEmpty ? 0.5 : 1)
+
+            if draft.trimmingCharacters(in: .whitespaces).isEmpty {
+                micButton
+            } else {
+                Button(action: send) {
+                    Image(systemName: "arrow.up")
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundColor(.white)
+                        .frame(width: 38, height: 38)
+                        .background(Circle().fill(Theme.gradient))
+                }
+                .transition(.scale.combined(with: .opacity))
             }
-            .disabled(draft.trimmingCharacters(in: .whitespaces).isEmpty)
-            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: draft.isEmpty)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(.ultraThinMaterial)
+        .animation(.spring(response: 0.3, dampingFraction: 0.7), value: draft.isEmpty)
+        .animation(.spring(response: 0.3, dampingFraction: 0.8), value: recorder.isRecording)
+    }
+
+    /// Hold to record, release to send, slide up to cancel.
+    private var micButton: some View {
+        Image(systemName: "mic.fill")
+            .font(.system(size: 18, weight: .bold))
+            .foregroundColor(.white)
+            .frame(width: 38, height: 38)
+            .background(Circle().fill(cancelRecording ? AnyShapeStyle(Color.red) : AnyShapeStyle(Theme.gradient)))
+            .scaleEffect(recorder.isRecording ? 1.6 : 1)
+            .offset(y: recorder.isRecording && cancelRecording ? -20 : 0)
+            .opacity(inCall ? 0.4 : 1)
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard !inCall else { return }
+                        if !micPressed {
+                            micPressed = true
+                            cancelRecording = false
+                            focused = false
+                            VoicePlayer.shared.stop()
+                            recorder.start()
+                        }
+                        cancelRecording = value.translation.height < -60
+                    }
+                    .onEnded { _ in
+                        guard micPressed else { return }
+                        micPressed = false
+                        if cancelRecording {
+                            recorder.cancel()
+                        } else if let result = recorder.finish() {
+                            vm.sendVoice(result.data, duration: result.duration)
+                        }
+                        cancelRecording = false
+                    }
+            )
+            .animation(.spring(response: 0.3, dampingFraction: 0.6), value: recorder.isRecording)
+            .animation(.spring(), value: cancelRecording)
+            .transition(.scale.combined(with: .opacity))
     }
 
     private func send() {
@@ -238,6 +290,8 @@ private struct MessageRow: View {
             }
         case .image(let key, let aspect):
             EncryptedImage(raw: raw, fileKey: key, aspect: aspect, onTap: onImageTap)
+        case .voice(let key, let duration):
+            VoiceBubble(id: message.id, raw: raw, fileKey: key, duration: duration, isSelf: message.isSelf)
         }
     }
 

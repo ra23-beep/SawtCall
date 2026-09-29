@@ -121,6 +121,12 @@ final class ChatViewModel: ObservableObject {
         send(content, attachment: sealed.blob)
     }
 
+    func sendVoice(_ audio: Data, duration: TimeInterval) {
+        guard let sealed = try? MessageCrypto.sealFile(audio) else { notice = "تعذّر تجهيز الرسالة الصوتية"; return }
+        let content = ChatContent(t: "voice", fk: sealed.key, d: duration)
+        send(content, attachment: sealed.blob)
+    }
+
     private func send(_ content: ChatContent, attachment: Data?) {
         let ids = target.isGroup ? members() : [target.id]
         service.ensureKeys(for: ids) { [weak self] in

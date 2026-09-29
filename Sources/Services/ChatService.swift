@@ -11,18 +11,28 @@ struct ChatTarget: Hashable, Identifiable {
 
 /// What travels inside the encrypted envelope.
 struct ChatContent: Codable {
-    var t: String            // "text" | "image"
+    var t: String            // "text" | "image" | "voice"
     var text: String?
-    var fk: String?          // image file key
+    var fk: String?          // attachment file key
     var w: Double?
     var h: Double?
+    var d: Double?           // voice duration (seconds)
 }
 
 enum ChatBody: Equatable {
     case pending
     case text(String)
     case image(fileKey: String, aspect: Double)
+    case voice(fileKey: String, duration: Double)
     case locked(String)
+
+    init(_ content: ChatContent) {
+        switch content.t {
+        case "image": self = .image(fileKey: content.fk ?? "", aspect: (content.w ?? 1) / max(content.h ?? 1, 1))
+        case "voice": self = .voice(fileKey: content.fk ?? "", duration: content.d ?? 0)
+        default: self = .text(content.text ?? "")
+        }
+    }
 }
 
 struct ConversationItem: Identifiable {
@@ -125,13 +135,7 @@ final class ChatService: NSObject, ObservableObject {
             do {
                 let plain = try MessageCrypto.open(env, myID: self.myID, myKey: self.keys.myKey, senderKey: senderKey)
                 let content = try JSONDecoder().decode(ChatContent.self, from: plain)
-                switch content.t {
-                case "image":
-                    let aspect = (content.w ?? 1) / max(content.h ?? 1, 1)
-                    self.finish(msg, .image(fileKey: content.fk ?? "", aspect: aspect), completion)
-                default:
-                    self.finish(msg, .text(content.text ?? ""), completion)
-                }
+                self.finish(msg, ChatBody(content), completion)
             } catch {
                 self.finish(msg, .locked("🔒 ما تقدر تفتح هالرسالة على هالجهاز"), completion)
             }
@@ -151,6 +155,7 @@ final class ChatService: NSObject, ObservableObject {
         case .pending: return "…"
         case .text(let text): return text
         case .image: return "📷 صورة"
+        case .voice(_, let duration): return "🎤 رسالة صوتية (\(TimeInterval(duration).callDuration))"
         case .locked(let reason): return reason
         }
     }
@@ -177,16 +182,14 @@ final class ChatService: NSObject, ObservableObject {
         if let attachment {
             let msgTmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".enc")
             guard (try? attachment.write(to: msgTmp)) != nil else { return nil }
-            message = im.createFileMessage(filePath: msgTmp.path, fileName: "sawt-image.enc")
+            message = im.createFileMessage(filePath: msgTmp.path, fileName: "sawt-\(content.t).enc")
             message.cloudCustomData = envData
             if let id = message.msgID { try? attachment.write(to: encryptedFileURL(id)) }
         } else {
             message = im.createCustomMessage(data: envData)
         }
         if let id = message.msgID {
-            let body: ChatBody = content.t == "image"
-                ? .image(fileKey: content.fk ?? "", aspect: (content.w ?? 1) / max(content.h ?? 1, 1))
-                : .text(content.text ?? "")
+            let body = ChatBody(content)
             decoded[id] = body
             previews[id] = Self.previewText(body)
         }
@@ -225,15 +228,24 @@ final class ChatService: NSObject, ObservableObject {
     func image(for msg: V2TIMMessage, fileKey: String, completion: @escaping (UIImage?) -> Void) {
         guard let id = msg.msgID else { completion(nil); return }
         if let cached = imageCache.object(forKey: id as NSString) { completion(cached); return }
-        let url = encryptedFileURL(id)
-
-        let decrypt = { [weak self] in
-            guard let blob = try? Data(contentsOf: url),
-                  let plain = try? MessageCrypto.openFile(blob, key: fileKey),
-                  let image = UIImage(data: plain)
-            else { completion(nil); return }
+        fileData(for: msg, fileKey: fileKey) { [weak self] data in
+            guard let data, let image = UIImage(data: data) else { completion(nil); return }
             self?.imageCache.setObject(image, forKey: id as NSString)
             completion(image)
+        }
+    }
+
+    /// Downloads (if needed) an encrypted attachment and decrypts it in memory only.
+    /// The file on disk always stays encrypted.
+    func fileData(for msg: V2TIMMessage, fileKey: String, completion: @escaping (Data?) -> Void) {
+        guard let id = msg.msgID else { completion(nil); return }
+        let url = encryptedFileURL(id)
+
+        let decrypt = {
+            guard let blob = try? Data(contentsOf: url),
+                  let plain = try? MessageCrypto.openFile(blob, key: fileKey)
+            else { completion(nil); return }
+            completion(plain)
         }
 
         if FileManager.default.fileExists(atPath: url.path) { decrypt(); return }
