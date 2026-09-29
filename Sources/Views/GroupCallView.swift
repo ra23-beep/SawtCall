@@ -3,6 +3,7 @@ import SwiftUI
 struct GroupCallView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var call: GroupCallManager
+    @EnvironmentObject var screen: ScreenShareManager
 
     private let columns = [GridItem(.adaptive(minimum: 96), spacing: 18)]
 
@@ -34,6 +35,14 @@ struct GroupCallView: View {
                 Text(status)
                     .font(.title3.monospacedDigit())
                     .foregroundColor(.white.opacity(0.8))
+
+                if call.state == .active || call.state == .outgoing {
+                    if let sharer = screen.remoteSharer {
+                        SharedScreenCard(userID: sharer, name: model.displayName(for: sharer))
+                            .padding(.horizontal)
+                    }
+                    ScreenShareControl()
+                }
 
                 if !people.isEmpty {
                     ScrollView {

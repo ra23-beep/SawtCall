@@ -9,6 +9,12 @@ target 'SawtCall' do
   pod 'TXIMSDK_Plus_iOS_XCFramework', '9.1.7818'
 end
 
+# Screen sharing (ReplayKit Broadcast Upload Extension)
+target 'SawtScreen' do
+  use_frameworks!
+  pod 'TXLiteAVSDK_TRTC/ReplayKitExt', '13.5.21355'
+end
+
 post_install do |installer|
   installer.pods_project.targets.each do |t|
     t.build_configurations.each do |c|

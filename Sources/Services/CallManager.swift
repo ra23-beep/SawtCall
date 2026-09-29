@@ -182,7 +182,7 @@ final class CallManager: NSObject, ObservableObject {
         params.userSig = userSig
         params.strRoomId = room
         params.role = .anchor
-        trtc.enterRoom(params, appScene: .audioCall)
+        trtc.enterRoom(params, appScene: .videoCall) // video scene so screen sharing can ride along
         trtc.startLocalAudio(.speech)
         inRoom = true
         isMuted = false

@@ -15,12 +15,18 @@ targets:
     platform: iOS
     sources: [Sources]
     scheme: {}
+    dependencies:
+      - target: SawtScreen
+    entitlements:
+      path: Sources/SawtCall.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.sawtcall.app]
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: صوت
-        CFBundleShortVersionString: "1.5"
-        CFBundleVersion: "6"
+        CFBundleShortVersionString: "1.6"
+        CFBundleVersion: "7"
         CFBundleDevelopmentRegion: ar
         CFBundleLocalizations: [ar]
         UILaunchScreen:
@@ -37,4 +43,30 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        OTHER_LDFLAGS: $(inherited) -ObjC
+
+  SawtScreen:
+    type: app-extension
+    platform: iOS
+    sources: [ScreenExtension]
+    info:
+      path: ScreenExtension/Info.plist
+      properties:
+        CFBundleDisplayName: صوت
+        CFBundleShortVersionString: "1.6"
+        CFBundleVersion: "7"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+    entitlements:
+      path: ScreenExtension/SawtScreen.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.sawtcall.app]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sawtcall.app.screen
+        TARGETED_DEVICE_FAMILY: "1"
+        GENERATE_INFOPLIST_FILE: NO
+        APPLICATION_EXTENSION_API_ONLY: YES
         OTHER_LDFLAGS: $(inherited) -ObjC

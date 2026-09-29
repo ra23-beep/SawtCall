@@ -54,6 +54,13 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/SawtCall.app Payload/
+          # Ad-hoc sign with entitlements so Sideloadly keeps the App Group for screen sharing.
+          APPEX=Payload/SawtCall.app/PlugIns/SawtScreen.appex
+          if [ -d "$APPEX" ]; then
+            codesign -f -s - --entitlements ScreenExtension/SawtScreen.entitlements "$APPEX"
+          fi
+          codesign -f -s - --entitlements Sources/SawtCall.entitlements Payload/SawtCall.app
+          ls Payload/SawtCall.app/PlugIns || true
           zip -qry SawtCall.ipa Payload
           ls -lh SawtCall.ipa
 

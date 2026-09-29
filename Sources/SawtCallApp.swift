@@ -12,6 +12,7 @@ struct SawtCallApp: App {
                 .environmentObject(model.call)
                 .environmentObject(model.groupCall)
                 .environmentObject(model.chat)
+                .environmentObject(model.screen)
                 .environmentObject(lock)
         }
     }
@@ -48,6 +49,7 @@ struct RootView: View {
                 .environmentObject(model)
                 .environmentObject(call)
                 .environmentObject(groupCall)
+                .environmentObject(model.screen)
             }
             .onChange(of: groupCall.participants) { ids in
                 model.loadNicknames(ids + [groupCall.inviter])

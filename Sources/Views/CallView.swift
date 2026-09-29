@@ -3,6 +3,7 @@ import SwiftUI
 struct CallView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var call: CallManager
+    @EnvironmentObject var screen: ScreenShareManager
     @State private var pulse = false
 
     private var name: String { model.displayName(for: call.peerID) }
@@ -36,10 +37,10 @@ struct CallView: View {
                                 )
                         }
                     }
-                    Avatar(name: name, size: 130)
+                    Avatar(name: name, size: screen.remoteSharer == nil ? 130 : 64)
                         .shadow(color: .black.opacity(0.3), radius: 20, y: 10)
                 }
-                .frame(height: 220)
+                .frame(height: screen.remoteSharer == nil ? 220 : 90)
 
                 Text(name)
                     .font(.system(size: 32, weight: .bold, design: .rounded))
@@ -66,6 +67,14 @@ struct CallView: View {
                     .padding(.horizontal, 22)
                     .background(RoundedRectangle(cornerRadius: 18).fill(Color.white.opacity(0.1)))
                     .padding(.top, 8)
+                }
+
+                if call.state == .active {
+                    if let sharer = screen.remoteSharer {
+                        SharedScreenCard(userID: sharer, name: name)
+                            .transition(.scale.combined(with: .opacity))
+                    }
+                    ScreenShareControl()
                 }
 
                 Spacer()

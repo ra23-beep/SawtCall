@@ -34,6 +34,7 @@ final class AppModel: NSObject, ObservableObject {
     let call = CallManager()
     let groupCall = GroupCallManager()
     let chat = ChatService()
+    let screen = ScreenShareManager()
     private var initializedAppID: Int?
 
     override init() {
