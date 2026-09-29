@@ -184,7 +184,7 @@ final class GroupCallManager: NSObject, ObservableObject {
         trtc.startLocalAudio(.speech)
         let volume = TRTCAudioVolumeEvaluateParams()
         volume.interval = 300
-        trtc.enableAudioVolumeEvaluation(true, withParams: volume)
+        trtc.enableAudioVolumeEvaluation(true, with: volume)
         inRoom = true
         isMuted = false
         isSpeaker = true
@@ -199,7 +199,7 @@ final class GroupCallManager: NSObject, ObservableObject {
         durationTimer?.invalidate()
         durationTimer = nil
         if inRoom {
-            trtc.enableAudioVolumeEvaluation(false, withParams: TRTCAudioVolumeEvaluateParams())
+            trtc.enableAudioVolumeEvaluation(false, with: TRTCAudioVolumeEvaluateParams())
             trtc.stopLocalAudio()
             trtc.exitRoom()
             inRoom = false
