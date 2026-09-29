@@ -15,6 +15,7 @@ struct ChatView: View {
     @StateObject private var recorder = VoiceRecorder()
     @State private var cancelRecording = false
     @State private var micPressed = false
+    @State private var retryPrompt: ChatMessage?
     @FocusState private var focused: Bool
 
     private let target: ChatTarget
@@ -44,6 +45,18 @@ struct ChatView: View {
                 keyChangedBanner
             }
             messagesList
+            if vm.waitingForKeys {
+                HStack(spacing: 8) {
+                    ProgressView()
+                    Text("🔑 نبادل مفاتيح التشفير مع صديقك… الرسالة بتنرسل تلقائياً")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+                .padding(8)
+                .frame(maxWidth: .infinity)
+                .background(.ultraThinMaterial)
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
             if let reply = vm.replyingTo { replyBar(reply) }
             inputBar
         }
@@ -108,6 +121,21 @@ struct ChatView: View {
         .alert(vm.notice ?? "", isPresented: Binding(get: { vm.notice != nil }, set: { if !$0 { vm.notice = nil } })) {
             Button("تمام", role: .cancel) {}
         }
+        .confirmationDialog(
+            "ما انرسلت الرسالة" + (retryPrompt.flatMap { vm.failures[$0.id] }.map { $0.isEmpty ? "" : "\n\($0)" } ?? ""),
+            isPresented: Binding(get: { retryPrompt != nil }, set: { if !$0 { retryPrompt = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("إعادة الإرسال") {
+                if let message = retryPrompt { vm.retry(message) }
+                retryPrompt = nil
+            }
+            Button("حذف", role: .destructive) {
+                if let message = retryPrompt { vm.deleteForMe(message) }
+                retryPrompt = nil
+            }
+        }
+        .animation(.easeInOut, value: vm.waitingForKeys)
     }
 
     private var keyChangedBanner: some View {
@@ -187,7 +215,8 @@ struct ChatView: View {
                     focused = true
                 },
                 onReact: { vm.react($0, to: message) },
-                onDelete: { vm.deleteForMe(message) }
+                onDelete: { vm.deleteForMe(message) },
+                onRetry: { retryPrompt = message }
             )
         }
     }
@@ -360,6 +389,7 @@ private struct MessageRow: View {
     let onReply: () -> Void
     let onReact: (String) -> Void
     let onDelete: () -> Void
+    let onRetry: () -> Void
 
     static let quickReactions = ["❤️", "😂", "👍", "😮", "😢", "🙏"]
     @State private var heartBurst = false
@@ -471,7 +501,7 @@ private struct MessageRow: View {
                 quoteView
                 VoiceBubble(id: message.id, raw: raw, fileKey: key, duration: duration, isSelf: message.isSelf)
             }
-        case .reaction, .typing, .timer:
+        case .reaction, .typing, .timer, .keyExchange:
             EmptyView()
         }
     }
@@ -515,7 +545,12 @@ private struct MessageRow: View {
                 switch message.status {
                 case .sending: Image(systemName: "clock")
                 case .sent: Image(systemName: "checkmark")
-                case .failed: Image(systemName: "exclamationmark.circle.fill").foregroundColor(.red)
+                case .failed:
+                    Button(action: onRetry) {
+                        Label("ما انرسلت · اضغط", systemImage: "exclamationmark.circle.fill")
+                            .foregroundColor(.red)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }

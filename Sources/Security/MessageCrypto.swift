@@ -51,17 +51,28 @@ final class KeyDirectory {
 
     /// Trust on first use: remember the first key we see, flag it if it ever changes.
     func record(signature: String?, for id: String) {
-        guard id != myID, let signature, signature.hasPrefix(Self.prefix),
-              let raw = Data(base64Encoded: String(signature.dropFirst(Self.prefix.count))),
+        guard let signature, signature.hasPrefix(Self.prefix) else { return }
+        record(publicKey: String(signature.dropFirst(Self.prefix.count)), for: id)
+    }
+
+    /// Returns true when this is a key we didn't have before (new or changed).
+    @discardableResult
+    func record(publicKey b64: String?, for id: String) -> Bool {
+        guard id != myID, let b64,
+              let raw = Data(base64Encoded: b64),
               let key = try? IdentityPublicKey(rawRepresentation: raw)
-        else { return }
-        let b64 = raw.base64EncodedString()
-        if let pinned = UserDefaults.standard.string(forKey: pinKey(id)), pinned != b64 {
+        else { return false }
+        let normalized = raw.base64EncodedString()
+        let pinned = UserDefaults.standard.string(forKey: pinKey(id))
+        if let pinned, pinned != normalized {
             changed.insert(id)
         }
-        UserDefaults.standard.set(b64, forKey: pinKey(id))
+        UserDefaults.standard.set(normalized, forKey: pinKey(id))
         keys[id] = key
+        return pinned != normalized
     }
+
+    var myPublicB64: String { myKey.publicKey.rawRepresentation.base64EncodedString() }
 
     func acknowledgeChange(_ id: String) { changed.remove(id) }
 
@@ -90,6 +101,14 @@ struct Envelope: Codable {
     let epk: String
     let keys: [String: String]
     let ct: String
+    var spk: String?      // sender's identity public key, so recipients never depend on a stale profile
+}
+
+/// Plain (unencrypted) public-key announcement used to bootstrap encryption. Public keys aren't secret.
+struct KeyAnnounce: Codable {
+    var sawtkey = 1
+    let pk: String
+    var req: Bool?
 }
 
 enum MessageCryptoError: Error {
@@ -114,7 +133,9 @@ enum MessageCrypto {
         }
         guard let ct = try AES.GCM.seal(plaintext, using: contentKey, authenticating: aad(myID)).combined
         else { throw MessageCryptoError.badFormat }
-        return Envelope(s: myID, epk: epk.base64EncodedString(), keys: wrapped, ct: ct.base64EncodedString())
+        var env = Envelope(s: myID, epk: epk.base64EncodedString(), keys: wrapped, ct: ct.base64EncodedString())
+        env.spk = myKey.publicKey.rawRepresentation.base64EncodedString()
+        return env
     }
 
     static func open(_ env: Envelope, myID: String, myKey: IdentityPrivateKey,

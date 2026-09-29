@@ -49,6 +49,7 @@ enum ChatBody: Equatable {
     case reaction(target: String, emoji: String)
     case typing
     case timer(Double)
+    case keyExchange
 
     init(_ content: ChatContent) {
         switch content.t {
@@ -64,7 +65,7 @@ enum ChatBody: Equatable {
     /// Control messages update state but never show as bubbles.
     var isHidden: Bool {
         switch self {
-        case .reaction, .typing: return true
+        case .reaction, .typing, .keyExchange: return true
         default: return false
         }
     }
@@ -81,6 +82,7 @@ struct ConversationItem: Identifiable {
 
 extension Notification.Name {
     static let sawtNewMessage = Notification.Name("sawtNewMessage")
+    static let sawtKeyUpdated = Notification.Name("sawtKeyUpdated")
 }
 
 /// Encrypted chat on top of Tencent Chat: text goes in custom messages, images as encrypted files.
@@ -94,6 +96,7 @@ final class ChatService: NSObject, ObservableObject {
     let keys = KeyDirectory()
     private var decoded: [String: ChatBody] = [:]
     private var metas: [String: ChatMeta] = [:]
+    private var lastAnnounce: [String: Date] = [:]
     private let imageCache = NSCache<NSString, UIImage>()
 
     private var im: V2TIMManager { V2TIMManager.sharedInstance() }
@@ -154,6 +157,7 @@ final class ChatService: NSObject, ObservableObject {
 
     func decode(_ msg: V2TIMMessage, completion: @escaping (ChatBody) -> Void) {
         if let id = msg.msgID, let cached = decoded[id] { completion(cached); return }
+        let sender = msg.sender ?? ""
 
         let envelopeData: Data?
         switch msg.elemType.rawValue {
@@ -161,18 +165,37 @@ final class ChatService: NSObject, ObservableObject {
         case 6: envelopeData = msg.cloudCustomData          // V2TIM_ELEM_TYPE_FILE
         default: envelopeData = nil
         }
-        guard let data = envelopeData, let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+        guard let data = envelopeData else {
             finish(msg, .locked("رسالة غير مدعومة"), completion)
             return
         }
-        guard env.s == (msg.sender ?? "") else {
+
+        // Key bootstrap message.
+        if let announce = try? JSONDecoder().decode(KeyAnnounce.self, from: data), announce.sawtkey == 1 {
+            if !msg.isSelf {
+                if keys.record(publicKey: announce.pk, for: sender) { keyUpdated(sender) }
+                if announce.req == true, isRecent(msg) { announceKey(to: sender, request: false) }
+            }
+            finish(msg, .keyExchange, completion)
+            return
+        }
+
+        guard let env = try? JSONDecoder().decode(Envelope.self, from: data) else {
+            finish(msg, .locked("رسالة غير مدعومة"), completion)
+            return
+        }
+        guard env.s == sender else {
             finish(msg, .locked("مرسل غير موثوق"), completion)
             return
         }
-        ensureKeys(for: [env.s]) { [weak self] in
+        // The sender's key travels with the message, so a stale profile never blocks decryption.
+        if !msg.isSelf, keys.record(publicKey: env.spk, for: sender) { keyUpdated(sender) }
+
+        let open = { [weak self] in
             guard let self else { return }
             guard let senderKey = self.keys.key(for: env.s) else {
-                self.finish(msg, .locked("ما قدرنا نجيب مفتاح المرسل"), completion)
+                self.finish(msg, .locked("🔑 ما وصل مفتاح المرسل للحين"), completion)
+                if !msg.isSelf { self.announceKey(to: sender, request: true) }
                 return
             }
             do {
@@ -181,9 +204,45 @@ final class ChatService: NSObject, ObservableObject {
                 if let id = msg.msgID { self.metas[id] = ChatMeta(content) }
                 self.finish(msg, ChatBody(content), completion)
             } catch {
-                self.finish(msg, .locked("🔒 ما تقدر تفتح هالرسالة على هالجهاز"), completion)
+                // Sent to an old key of mine (e.g. after reinstalling): give the sender my current key.
+                if !msg.isSelf, self.isRecent(msg) { self.announceKey(to: sender, request: false) }
+                self.finish(msg, .locked(msg.isSelf
+                    ? "🔒 انرسلت من نسخة قديمة للتطبيق"
+                    : "🔒 انرسلت بمفتاح قديم. أرسلنا مفتاحك الجديد، الرسايل الجاية بتوصل عادي."), completion)
             }
         }
+        if keys.key(for: env.s) != nil { open() } else { ensureKeys(for: [env.s], completion: open) }
+    }
+
+    // MARK: - Key exchange
+
+    private func isRecent(_ msg: V2TIMMessage) -> Bool {
+        guard let date = msg.timestamp else { return false }
+        return Date().timeIntervalSince(date) < 3 * 24 * 3600
+    }
+
+    private func keyUpdated(_ id: String) {
+        keyChanges = keys.changed
+        NotificationCenter.default.post(name: .sawtKeyUpdated, object: id)
+    }
+
+    /// Sends my public key to someone (optionally asking for theirs). Throttled per person.
+    func announceKey(to userID: String, request: Bool) {
+        guard userID != myID, !userID.isEmpty else { return }
+        if let last = lastAnnounce[userID], Date().timeIntervalSince(last) < 30 { return }
+        lastAnnounce[userID] = Date()
+        guard let data = try? JSONEncoder().encode(KeyAnnounce(pk: keys.myPublicB64, req: request)) else { return }
+        let message: V2TIMMessage = im.createCustomMessage(data: data)
+        if let id = message.msgID { decoded[id] = .keyExchange; previews[id] = Self.previewText(.keyExchange) }
+        im.sendMessage(message: message, receiver: userID, groupID: nil, priority: priority,
+                       onlineUserOnly: false, offlinePushInfo: nil, progress: nil, succ: nil, fail: nil)
+    }
+
+    /// Always asks the server for the current member list (the cached one may be empty).
+    func fetchGroupMembers(_ groupID: String, completion: @escaping ([String]) -> Void) {
+        im.getGroupMemberList(groupID, filter: 0, nextSeq: 0, succ: { _, members in
+            completion((members ?? []).compactMap { $0.userID })
+        }, fail: { _, _ in completion([]) })
     }
 
     private func finish(_ msg: V2TIMMessage, _ body: ChatBody, _ completion: (ChatBody) -> Void) {
@@ -203,6 +262,7 @@ final class ChatService: NSObject, ObservableObject {
         case .locked(let reason): return reason
         case .reaction(_, let emoji): return emoji.isEmpty ? "شال تفاعله" : "تفاعل \(emoji)"
         case .typing: return "يكتب…"
+        case .keyExchange: return "🔑 تبادل مفاتيح الأمان"
         case .timer(let seconds): return seconds > 0 ? "⏱ فعّل الرسائل المؤقتة" : "⏱ وقّف الرسائل المؤقتة"
         }
     }

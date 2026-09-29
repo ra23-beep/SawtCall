@@ -33,6 +33,8 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var ttl: Double = 0
     @Published var replyingTo: ChatMessage?
     @Published var notice: String?
+    /// Shown while we wait for a friend's encryption key before sending.
+    @Published private(set) var waitingForKeys = false
 
     let target: ChatTarget
     private let service: ChatService
@@ -44,6 +46,14 @@ final class ChatViewModel: ObservableObject {
     private var typingWork: DispatchWorkItem?
     private var lastTypingSent = Date.distantPast
     private var purgeTimer: Timer?
+    private var keyObserver: NSObjectProtocol?
+    private var groupMembers: [String] = []
+    /// Sends parked until the recipient's key arrives.
+    private var queued: [(ChatContent, Data?)] = []
+    private var queueTimeout: DispatchWorkItem?
+    /// What each of my messages contained, so a failed one can be retried.
+    private var sentContents: [String: (ChatContent, Data?)] = [:]
+    private(set) var failures: [String: String] = [:]
 
     private var ttlKey: String { "ttl.\(service.myID).\(target.conversationID)" }
 
@@ -55,6 +65,7 @@ final class ChatViewModel: ObservableObject {
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
         purgeTimer?.invalidate()
     }
 
@@ -66,9 +77,25 @@ final class ChatViewModel: ObservableObject {
             self.insert([msg], atEnd: true)
             self.service.markRead(self.target)
         }
+        keyObserver = NotificationCenter.default.addObserver(forName: .sawtKeyUpdated, object: nil, queue: .main) { [weak self] _ in
+            self?.flushQueue()
+        }
         purgeTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in self?.purgeExpired() }
-        let ids = target.isGroup ? members() : [target.id]
-        service.ensureKeys(for: ids, force: true) {}
+        if target.isGroup {
+            service.fetchGroupMembers(target.id) { [weak self] ids in
+                guard let self else { return }
+                self.groupMembers = ids
+                self.service.ensureKeys(for: ids, force: true) {}
+            }
+        } else {
+            service.ensureKeys(for: [target.id], force: true) { [weak self] in
+                guard let self else { return }
+                // No key known yet: ask for it right away so the first message goes out instantly.
+                if !self.service.missingKeys(in: [self.target.id]).isEmpty {
+                    self.service.announceKey(to: self.target.id, request: true)
+                }
+            }
+        }
         loadMore()
         service.markRead(target)
     }
@@ -150,6 +177,8 @@ final class ChatViewModel: ObservableObject {
         case .typing:
             if live, !item.isSelf { showTyping(item.sender) }
             return false
+        case .keyExchange:
+            return false
         case .timer(let seconds):
             // The newest timer message wins.
             if live || messages.allSatisfy({ if case .timer = $0.body { return false }; return true }) {
@@ -224,6 +253,32 @@ final class ChatViewModel: ObservableObject {
         if let raw = raws[message.id] { service.deleteLocally([raw]) }
     }
 
+    private var recipientIDs: [String] {
+        guard target.isGroup else { return [target.id] }
+        let fresh = groupMembers.isEmpty ? members() : groupMembers
+        return fresh
+    }
+
+    func retry(_ message: ChatMessage) {
+        guard let item = sentContents[message.id] else { return }
+        messages.removeAll { $0.id == message.id }
+        failures[message.id] = nil
+        send(item.0, attachment: item.1, visible: true, alreadyPrepared: true)
+    }
+
+    private func flushQueue() {
+        guard !queued.isEmpty else { return }
+        let missing = service.missingKeys(in: recipientIDs)
+        if !target.isGroup, !missing.isEmpty { return }
+        let items = queued
+        queued = []
+        queueTimeout?.cancel()
+        waitingForKeys = false
+        for (content, attachment) in items {
+            send(content, attachment: attachment, visible: true, alreadyPrepared: true)
+        }
+    }
+
     func sendText(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
@@ -245,9 +300,9 @@ final class ChatViewModel: ObservableObject {
         send(content, attachment: sealed.blob)
     }
 
-    private func send(_ original: ChatContent, attachment: Data?, visible: Bool = true) {
+    private func send(_ original: ChatContent, attachment: Data?, visible: Bool = true, alreadyPrepared: Bool = false) {
         var content = original
-        if visible, content.t != "timer" {
+        if visible, !alreadyPrepared, content.t != "timer" {
             if ttl > 0 { content.x = ttl }
             if let reply = replyingTo {
                 content.r = reply.id
@@ -257,27 +312,56 @@ final class ChatViewModel: ObservableObject {
             }
         }
 
-        let ids = target.isGroup ? members() : [target.id]
+        let prepared = content
+        let ids = recipientIDs
+        if target.isGroup, ids.isEmpty {
+            // Member list not loaded yet: fetch it, then send (otherwise only I could read it).
+            service.fetchGroupMembers(target.id) { [weak self] fetched in
+                guard let self else { return }
+                if fetched.isEmpty {
+                    self.notice = "تعذّر جلب أعضاء القروب، تأكد من النت وجرّب مرة ثانية."
+                    return
+                }
+                self.groupMembers = fetched
+                self.send(prepared, attachment: attachment, visible: visible, alreadyPrepared: true)
+            }
+            return
+        }
         service.ensureKeys(for: ids) { [weak self] in
             guard let self else { return }
             let missing = self.service.missingKeys(in: ids)
+            missing.forEach { self.service.announceKey(to: $0, request: true) }
             if !self.target.isGroup, !missing.isEmpty {
-                self.notice = "صديقك لازم يحدّث التطبيق ويفتحه مرة عشان تقدر ترسل له رسائل مشفّرة."
+                // Park it; it goes out automatically once the friend's app answers with its key.
+                guard visible else { return }
+                self.queued.append((prepared, attachment))
+                self.waitingForKeys = true
+                self.queueTimeout?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, !self.queued.isEmpty else { return }
+                    self.queued = []
+                    self.waitingForKeys = false
+                    self.notice = "ما قدرنا نبادل مفاتيح التشفير مع صديقك. لازم يكون عنده آخر نسخة ويفتح التطبيق، وبعدها أرسل مرة ثانية."
+                }
+                self.queueTimeout = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: work)
                 return
             }
-            guard let msg = self.service.send(content, attachment: attachment, to: self.target, members: ids, done: { [weak self] msg, ok, _ in
+            guard let msg = self.service.send(prepared, attachment: attachment, to: self.target, members: ids, done: { [weak self] msg, ok, error in
                 guard let id = msg.msgID else { return }
                 self?.finished[id] = ok
+                if !ok { self?.failures[id] = error ?? "" }
                 self?.update(id) { $0.status = ok ? .sent : .failed }
             }) else {
                 self.notice = "تعذّر تشفير الرسالة"
                 return
             }
-            if visible, !missing.isEmpty, content.t == "text" || content.t == "image" || content.t == "voice" {
+            if visible, !missing.isEmpty, prepared.t == "text" || prepared.t == "image" || prepared.t == "voice" {
                 self.notice = "\(missing.count) من أعضاء القروب ما يقدرون يقرون الرسالة لأنهم على نسخة قديمة."
             }
             guard visible, let id = msg.msgID else { return }
             self.raws[id] = msg
+            self.sentContents[id] = (prepared, attachment)
             self.messages.append(ChatMessage(
                 id: id, sender: self.service.myID, isSelf: true, date: Date(),
                 body: self.service.cachedBody(id) ?? .pending,
