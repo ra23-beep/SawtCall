@@ -13,18 +13,33 @@ struct Friend: Identifiable, Hashable {
     }
 }
 
-/// Login, friends and friend requests on top of Tencent Cloud Chat.
+struct ChatGroup: Identifiable, Hashable {
+    let id: String
+    var name: String
+    var owner: String?
+    var members: [String] = []
+}
+
+/// Login, friends, friend requests and groups on top of Tencent Cloud Chat.
 final class AppModel: NSObject, ObservableObject {
     @Published private(set) var currentUser: String?
     @Published private(set) var friends: [Friend] = []
     @Published private(set) var requests: [V2TIMFriendApplication] = []
+    @Published private(set) var groups: [ChatGroup] = []
     @Published private(set) var isLoading = false
     @Published private(set) var nicknames: [String: String] = [:]
     @Published private(set) var myNickname = ""
     @Published var alert: String?
 
     let call = CallManager()
+    let groupCall = GroupCallManager()
     private var initializedAppID: Int?
+
+    override init() {
+        super.init()
+        call.isOtherCallBusy = { [weak self] in self?.groupCall.isBusy ?? false }
+        groupCall.isOtherCallBusy = { [weak self] in (self?.call.state ?? .idle) != .idle }
+    }
 
     private enum Keys {
         static let appID = "sdkAppID"
@@ -99,9 +114,13 @@ final class AppModel: NSObject, ObservableObject {
             im.removeIMSDKListener(listener: self)
             im.removeFriendListener(listener: self)
             im.removeSignalingListener(listener: call)
+            im.removeSignalingListener(listener: groupCall)
+            im.removeGroupListener(listener: self)
             im.addIMSDKListener(listener: self)
             im.addFriendListener(listener: self)
             im.addSignalingListener(listener: call)
+            im.addSignalingListener(listener: groupCall)
+            im.addGroupListener(listener: self)
         }
 
         isLoading = true
@@ -112,6 +131,7 @@ final class AppModel: NSObject, ObservableObject {
             UserDefaults.standard.set(userID, forKey: Keys.userID)
             Keychain.set(secret, for: Keys.secret)
             self.call.configure(sdkAppID: appID, userID: userID, userSig: sig)
+            self.groupCall.configure(sdkAppID: appID, userID: userID, userSig: sig)
             self.currentUser = userID
             if !nickname.isEmpty { self.setNickname(nickname) }
             self.myNickname = nickname
@@ -124,11 +144,13 @@ final class AppModel: NSObject, ObservableObject {
 
     func logout() {
         call.hangUp()
+        groupCall.hangUp()
         im.logout(succ: nil, fail: nil)
         UserDefaults.standard.removeObject(forKey: Keys.userID)
         currentUser = nil
         friends = []
         requests = []
+        groups = []
     }
 
     func setNickname(_ name: String) {
@@ -153,6 +175,94 @@ final class AppModel: NSObject, ObservableObject {
     func refreshAll() {
         refreshFriends()
         refreshRequests()
+        refreshGroups()
+    }
+
+    // MARK: - Groups
+
+    func refreshGroups() {
+        im.getJoinedGroupList(succ: { [weak self] list in
+            guard let self else { return }
+            let old = Dictionary(uniqueKeysWithValues: self.groups.map { ($0.id, $0.members) })
+            self.groups = (list ?? []).compactMap { info -> ChatGroup? in
+                guard let id = info.groupID else { return nil }
+                return ChatGroup(id: id, name: info.groupName ?? "قروب", owner: info.owner, members: old[id] ?? [])
+            }
+            .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            self.groups.forEach { self.refreshMembers(of: $0.id) }
+        }, fail: { _, _ in })
+    }
+
+    func refreshMembers(of groupID: String) {
+        im.getGroupMemberList(groupID, filter: 0, nextSeq: 0, succ: { [weak self] _, members in
+            guard let self, let index = self.groups.firstIndex(where: { $0.id == groupID }) else { return }
+            let ids = (members ?? []).compactMap { $0.userID }
+            self.groups[index].members = ids
+            for member in members ?? [] {
+                if let id = member.userID, let nick = member.nickName, !nick.isEmpty, self.nicknames[id] == nil {
+                    self.nicknames[id] = nick
+                }
+            }
+        }, fail: { _, _ in })
+    }
+
+    func createGroup(name rawName: String, members: [String], completion: @escaping (Bool) -> Void) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else {
+            alert = "اكتب اسم للقروب"
+            completion(false)
+            return
+        }
+        guard !members.isEmpty else {
+            alert = "اختار صديق واحد على الأقل"
+            completion(false)
+            return
+        }
+        let info = V2TIMGroupInfo()
+        info.groupType = "Work" // private group: members are added directly
+        info.groupName = name
+        let memberList: [V2TIMCreateGroupMemberInfo] = members.map { id in
+            let m = V2TIMCreateGroupMemberInfo()
+            m.userID = id
+            m.role = 200 // V2TIM_GROUP_MEMBER_ROLE_MEMBER
+            return m
+        }
+        im.createGroup(info: info, memberList: memberList, succ: { [weak self] _ in
+            self?.refreshGroups()
+            completion(true)
+        }, fail: { [weak self] code, desc in
+            self?.alert = "تعذّر إنشاء القروب (\(code)): \(desc ?? "")"
+            completion(false)
+        })
+    }
+
+    func addMembers(_ ids: [String], to group: ChatGroup) {
+        guard !ids.isEmpty else { return }
+        im.inviteUserToGroup(groupID: group.id, userList: ids, succ: { [weak self] _ in
+            self?.refreshMembers(of: group.id)
+        }, fail: { [weak self] code, desc in
+            self?.alert = "تعذّر الإضافة (\(code)): \(desc ?? "")"
+        })
+    }
+
+    func leaveGroup(_ group: ChatGroup) {
+        let done: V2TIMSucc = { [weak self] in self?.refreshGroups() }
+        let fail: V2TIMFail = { [weak self] code, desc in
+            self?.alert = "تعذّر الخروج من القروب (\(code)): \(desc ?? "")"
+        }
+        if group.owner == currentUser {
+            im.dismissGroup(groupID: group.id, succ: done, fail: fail)
+        } else {
+            im.quitGroup(groupID: group.id, succ: done, fail: fail)
+        }
+    }
+
+    func startGroupCall(_ group: ChatGroup) {
+        guard group.members.count > 1 else {
+            alert = "القروب ما فيه أحد غيرك"
+            return
+        }
+        groupCall.start(groupID: group.id, name: group.name, members: group.members)
     }
 
     func refreshFriends() {
@@ -268,6 +378,28 @@ extension AppModel: V2TIMSDKListener {
         let id = savedUserID
         currentUser = nil
         login(appID: savedAppID, secret: savedSecret, userID: id, nickname: savedNickname)
+    }
+}
+
+extension AppModel: V2TIMGroupListener {
+    func onGroupCreated(groupID: String?) { refreshGroups() }
+    func onGroupDismissed(groupID: String?, opUser: V2TIMGroupMemberInfo?) { refreshGroups() }
+    func onQuitFromGroup(groupID: String?) { refreshGroups() }
+
+    func onMemberInvited(groupID: String?, opUser: V2TIMGroupMemberInfo?, memberList: [V2TIMGroupMemberInfo]?) {
+        refreshGroups()
+    }
+
+    func onMemberKicked(groupID: String?, opUser: V2TIMGroupMemberInfo?, memberList: [V2TIMGroupMemberInfo]?) {
+        refreshGroups()
+    }
+
+    func onMemberEnter(groupID: String?, memberList: [V2TIMGroupMemberInfo]?) {
+        if let groupID { refreshMembers(of: groupID) }
+    }
+
+    func onMemberLeave(groupID: String?, member: V2TIMGroupMemberInfo?) {
+        if let groupID { refreshMembers(of: groupID) }
     }
 }
 

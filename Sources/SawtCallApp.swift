@@ -9,6 +9,7 @@ struct SawtCallApp: App {
             RootView()
                 .environmentObject(model)
                 .environmentObject(model.call)
+                .environmentObject(model.groupCall)
         }
     }
 }
@@ -16,6 +17,7 @@ struct SawtCallApp: App {
 struct RootView: View {
     @EnvironmentObject var model: AppModel
     @EnvironmentObject var call: CallManager
+    @EnvironmentObject var groupCall: GroupCallManager
 
     var body: some View {
         Group {
@@ -25,10 +27,23 @@ struct RootView: View {
                 MainTabView()
             }
         }
-        .fullScreenCover(isPresented: Binding(get: { call.state != .idle }, set: { _ in })) {
-            CallView()
-                .environmentObject(model)
-                .environmentObject(call)
+        .fullScreenCover(isPresented: Binding(
+            get: { call.state != .idle || groupCall.state != .idle },
+            set: { _ in }
+        )) {
+            Group {
+                if groupCall.state != .idle {
+                    GroupCallView()
+                } else {
+                    CallView()
+                }
+            }
+            .environmentObject(model)
+            .environmentObject(call)
+            .environmentObject(groupCall)
+        }
+        .onChange(of: groupCall.participants) { ids in
+            model.loadNicknames(ids + [groupCall.inviter])
         }
         .alert(
             model.alert ?? "",
@@ -56,9 +71,12 @@ struct MainTabView: View {
                 .tabItem { Label("الأصدقاء", systemImage: "person.2.fill") }
                 .badge(model.requests.count)
                 .tag(1)
+            GroupsView()
+                .tabItem { Label("القروبات", systemImage: "person.3.fill") }
+                .tag(2)
             ProfileView()
                 .tabItem { Label("حسابي", systemImage: "person.crop.circle.fill") }
-                .tag(2)
+                .tag(3)
         }
     }
 }

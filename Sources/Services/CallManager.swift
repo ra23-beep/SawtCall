@@ -44,6 +44,9 @@ final class CallManager: NSObject, ObservableObject {
         didSet { trtc.getDeviceManager().setAudioRoute(isSpeaker ? .speakerphone : .earpiece) }
     }
 
+    /// Set by AppModel so a 1-to-1 call and a group call never run at once.
+    var isOtherCallBusy: () -> Bool = { false }
+
     private struct Payload: Codable {
         var app = "sawt"
         var room: String?
@@ -91,7 +94,7 @@ final class CallManager: NSObject, ObservableObject {
     // MARK: - Actions
 
     func startCall(to peer: String) {
-        guard state == .idle, !myID.isEmpty, peer != myID else { return }
+        guard state == .idle, !isOtherCallBusy(), !myID.isEmpty, peer != myID else { return }
         let room = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
         let key = CallCrypto.newKeyPair()
         peerID = peer
@@ -311,7 +314,7 @@ extension CallManager: V2TIMSignalingListener {
               let payload = decode(data), let room = payload.room, let pk = payload.pk
         else { return }
 
-        guard state == .idle else {
+        guard state == .idle, !isOtherCallBusy() else {
             V2TIMManager.sharedInstance().reject(
                 inviteID: inviteID, data: encode(Payload(reason: "busy")), succ: nil, fail: nil)
             return
@@ -358,6 +361,7 @@ extension CallManager: V2TIMSignalingListener {
 
 extension CallManager: TRTCCloudDelegate {
     func onEnterRoom(_ result: Int) {
+        guard inRoom else { return }
         if result < 0 { finish("فشل الدخول للمكالمة (\(result))") }
     }
 
