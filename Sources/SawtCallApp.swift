@@ -5,6 +5,10 @@ struct SawtCallApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var lock = AppLock()
 
+    init() {
+        UIDirection.applyToUIKit()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -14,6 +18,7 @@ struct SawtCallApp: App {
                 .environmentObject(model.chat)
                 .environmentObject(model.screen)
                 .environmentObject(lock)
+                .appDirection()
         }
     }
 }
@@ -50,6 +55,7 @@ struct RootView: View {
                 .environmentObject(call)
                 .environmentObject(groupCall)
                 .environmentObject(model.screen)
+                .appDirection()
             }
             .onChange(of: groupCall.participants) { ids in
                 model.loadNicknames(ids + [groupCall.inviter])

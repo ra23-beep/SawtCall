@@ -93,7 +93,7 @@ private struct ConversationRow: View {
                 }
                 HStack(spacing: 6) {
                     Image(systemName: "lock.fill").font(.system(size: 9)).foregroundColor(.secondary)
-                    Text(item.lastMessageID.flatMap { chat.previews[$0] } ?? "رسالة مشفّرة")
+                    Text((item.lastMessageID.flatMap { chat.previews[$0] } ?? "رسالة مشفّرة").bidiSafe)
                         .font(.subheadline)
                         .foregroundColor(.secondary)
                         .lineLimit(1)

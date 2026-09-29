@@ -21,16 +21,17 @@ struct LoginView: View {
                             .textInputAutocapitalization(.never)
                             .disableAutocorrection(true)
                             .keyboardType(.asciiCapable)
+                            .englishInput()
                     }
 
                     if model.needsAppID {
                         field(icon: "number", title: "SDKAppID", hint: "من لوحة Tencent RTC") {
-                            TextField("1600000000", text: $appID).keyboardType(.numberPad)
+                            TextField("1600000000", text: $appID).keyboardType(.numberPad).englishInput()
                         }
                     }
                     if model.needsSecret {
                         field(icon: "key.fill", title: "SDKSecretKey", hint: "نفس المفتاح عندك وعند ربعك") {
-                            SecureField("المفتاح السري", text: $secret)
+                            SecureField("المفتاح السري", text: $secret).englishInput()
                         }
                     }
                 }

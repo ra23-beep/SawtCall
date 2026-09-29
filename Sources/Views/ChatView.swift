@@ -273,6 +273,7 @@ struct ChatView: View {
                 }
                 TextField("رسالة مشفّرة…", text: $draft)
                     .focused($focused)
+                    .environment(\.layoutDirection, draft.isEmpty || draft.isRTLText ? .rightToLeft : .leftToRight)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .background(Capsule().fill(Color(.secondarySystemBackground)))
@@ -489,7 +490,11 @@ private struct MessageRow: View {
             if text.isBigEmoji, message.meta?.replyID == nil {
                 BigEmoji(text: text)
             } else {
-                bubble(Text(text))
+                bubble(
+                    Text(text)
+                        .multilineTextAlignment(.leading)
+                        .environment(\.layoutDirection, text.isRTLText ? .rightToLeft : .leftToRight)
+                )
             }
         case .image(let key, let aspect):
             VStack(alignment: .leading, spacing: 4) {

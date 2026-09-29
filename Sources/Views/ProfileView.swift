@@ -9,6 +9,7 @@ struct ProfileView: View {
     @State private var showShare = false
     @State private var copied = false
     @State private var confirmLogout = false
+    @AppStorage(UIDirection.storageKey) private var direction = UIDirection.auto.rawValue
 
     private var myID: String { model.currentUser ?? "" }
     private var myName: String { model.myNickname.isEmpty ? myID : model.myNickname }
@@ -20,7 +21,7 @@ struct ProfileView: View {
                     VStack(spacing: 10) {
                         Avatar(name: myName, size: 92)
                         Text(myName).font(.title2.bold())
-                        Text("@\(myID)").foregroundColor(.secondary)
+                        Text("@\(myID)".ltr).foregroundColor(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -44,6 +45,17 @@ struct ProfileView: View {
                     } label: {
                         Label("تغيير اسمي", systemImage: "pencil")
                     }
+                }
+
+                Section(header: Text("المظهر"), footer: Text("لو الكلام أو الأزرار طالعة معكوسة، غيّر الاتجاه من هنا. بعض الأجزاء تتعدّل كامل بعد ما تسكّر التطبيق وتفتحه.")) {
+                    Picker(selection: $direction) {
+                        ForEach(UIDirection.allCases) { option in
+                            Text(option.title).tag(option.rawValue)
+                        }
+                    } label: {
+                        Label("اتجاه الواجهة", systemImage: "arrow.left.arrow.right")
+                    }
+                    .onChange(of: direction) { _ in UIDirection.applyToUIKit() }
                 }
 
                 Section(header: Text("الخصوصية والأمان")) {

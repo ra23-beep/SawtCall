@@ -257,7 +257,7 @@ private struct SelectRow: View {
                 Avatar(name: friend.title, size: 38)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(friend.title).foregroundColor(.primary)
-                    Text("@\(friend.id)").font(.caption).foregroundColor(.secondary)
+                    Text("@\(friend.id)".ltr).font(.caption).foregroundColor(.secondary)
                 }
                 Spacer()
                 Image(systemName: isOn ? "checkmark.circle.fill" : "circle")

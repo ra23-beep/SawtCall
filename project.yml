@@ -25,10 +25,10 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: صوت
-        CFBundleShortVersionString: "1.7"
-        CFBundleVersion: "8"
+        CFBundleShortVersionString: "1.8"
+        CFBundleVersion: "9"
         CFBundleDevelopmentRegion: ar
-        CFBundleLocalizations: [ar]
+        CFBundleLocalizations: [ar, en]
         UILaunchScreen:
           UIColorName: AccentColor
         UIBackgroundModes: [audio]
@@ -53,8 +53,8 @@ targets:
       path: ScreenExtension/Info.plist
       properties:
         CFBundleDisplayName: صوت
-        CFBundleShortVersionString: "1.7"
-        CFBundleVersion: "8"
+        CFBundleShortVersionString: "1.8"
+        CFBundleVersion: "9"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler

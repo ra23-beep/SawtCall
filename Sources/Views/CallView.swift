@@ -45,7 +45,7 @@ struct CallView: View {
                 Text(name)
                     .font(.system(size: 32, weight: .bold, design: .rounded))
                 if name != call.peerID {
-                    Text("@\(call.peerID)").foregroundColor(.white.opacity(0.6))
+                    Text("@\(call.peerID)".ltr).foregroundColor(.white.opacity(0.6))
                 }
                 Text(status)
                     .font(.title3.monospacedDigit())

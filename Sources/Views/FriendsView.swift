@@ -69,7 +69,7 @@ struct FriendsView: View {
                         Avatar(name: friend.title)
                         VStack(alignment: .leading, spacing: 3) {
                             Text(friend.title).font(.body.weight(.semibold))
-                            Text("@\(friend.id)").font(.caption).foregroundColor(.secondary)
+                            Text("@\(friend.id)".ltr).font(.caption).foregroundColor(.secondary)
                         }
                         Spacer()
                         Button { call.startCall(to: friend.id) } label: {
@@ -107,7 +107,7 @@ private struct RequestRow: View {
             Avatar(name: name)
             VStack(alignment: .leading, spacing: 3) {
                 Text(name).font(.body.weight(.semibold))
-                Text("@\(request.userID ?? "")").font(.caption).foregroundColor(.secondary)
+                Text("@\(request.userID ?? "")".ltr).font(.caption).foregroundColor(.secondary)
             }
             Spacer()
             Button { model.refuseRequest(request) } label: {
@@ -153,6 +153,7 @@ struct AddFriendView: View {
                         .textInputAutocapitalization(.never)
                         .disableAutocorrection(true)
                         .keyboardType(.asciiCapable)
+                        .englishInput()
                 }
                 .padding(16)
                 .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemGroupedBackground)))

@@ -1,0 +1,2 @@
+/* UI text is Arabic; this lets iOS lay the app out left-to-right on English phones. */
+"صوت" = "صوت";
